@@ -541,12 +541,30 @@ export async function updateLecturer(client: PoolClient, lecturerId: string, v: 
   return toLecturer(rows[0]!);
 }
 
-export async function deleteLecturer(client: PoolClient, lecturerId: string): Promise<void> {
-  await client.query(`DELETE FROM teaching_lecturers WHERE id = $1`, [lecturerId]);
+export async function deleteLecturers(client: PoolClient, lecturerIds: string[]): Promise<void> {
+  await client.query(`DELETE FROM teaching_lecturers WHERE id = ANY($1::uuid[])`, [lecturerIds]);
 }
 
-/** How many groups, in any term, name this lecturer. */
-export async function countLecturerGroups(lecturerId: string, client: Queryable = pool): Promise<number> {
-  const row = await queryOne<{ n: number }>(`SELECT COUNT(*)::int AS n FROM teaching_groups WHERE lecturer_id = $1`, [lecturerId], client);
-  return row?.n ?? 0;
+/** What still names a lecturer, in any term: each blocks deleting them (ON DELETE RESTRICT). */
+export interface LecturerUses {
+  groups: number;
+  papers: number;
+  duties: number;
+}
+
+/** The uses of each of these lecturers; a lecturer nothing names is left out. */
+export async function lecturerUses(lecturerIds: string[], client: Queryable = pool): Promise<Map<string, LecturerUses>> {
+  const { rows } = await query<{ id: string; groups: number; papers: number; duties: number }>(
+    `SELECT l.id,
+            (SELECT COUNT(*)::int FROM teaching_groups g WHERE g.lecturer_id = l.id) AS groups,
+            (SELECT COUNT(*)::int FROM teaching_exam_papers p WHERE p.examiner_id = l.id) AS papers,
+            (SELECT COUNT(*)::int FROM teaching_invigilations i WHERE i.lecturer_id = l.id) AS duties
+       FROM teaching_lecturers l
+      WHERE l.id = ANY($1::uuid[])`,
+    [lecturerIds],
+    client,
+  );
+  return new Map(
+    rows.filter((r) => r.groups + r.papers + r.duties > 0).map((r) => [r.id, { groups: r.groups, papers: r.papers, duties: r.duties }]),
+  );
 }

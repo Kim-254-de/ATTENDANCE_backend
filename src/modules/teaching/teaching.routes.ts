@@ -18,6 +18,7 @@ import {
   lecturerSchema,
   paperPatchSchema,
   practicalSchema,
+  removeLecturersSchema,
   spreadsheetSchema,
   termQuerySchema,
   unitPatchSchema,
@@ -67,6 +68,7 @@ teachingRouter.get('/export/:format', officer, term, validate({ params: formatPa
 teachingRouter.get('/lecturers', officer, asyncHandler(c.listLecturers));
 teachingRouter.post('/lecturers', officer, term, validate({ body: lecturerSchema }), asyncHandler(c.createLecturer));
 teachingRouter.post('/lecturers/bulk', officer, term, validate({ body: bulkSchema }), asyncHandler(c.bulkLecturers));
+teachingRouter.post('/lecturers/remove', officer, term, validate({ body: removeLecturersSchema }), asyncHandler(c.deleteLecturers));
 teachingRouter.patch('/lecturers/:id', officer, term, byId, validate({ body: lecturerPatchSchema }), asyncHandler(c.updateLecturer));
 teachingRouter.delete('/lecturers/:id', officer, term, byId, asyncHandler(c.deleteLecturer));
 

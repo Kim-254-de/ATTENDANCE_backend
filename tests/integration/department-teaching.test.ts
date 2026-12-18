@@ -287,6 +287,49 @@ describe('a department enters, publishes and the Generator reads it', () => {
     // Another department's course is read-only here.
     expect((await edu.patch(`/courses/${y1}`, { students: 1 })).status).toBe(403);
   });
+
+  it('removes several lecturers at once, all or none', async () => {
+    const add = async (n: number) =>
+      body<{ id: string }>(await cs.post('/lecturers', { fullName: `Uploaded Lecturer ${n}`, staffNumber: `STF/09${n}` })).data.id;
+    const [a, b, c] = [await add(1), await add(2), await add(3)];
+    const names = async () => body<Array<{ id: string }>>(await cs.get('/lecturers')).data.map((l) => l.id);
+
+    // Peter teaches a group: nothing goes, and he is named with why.
+    const refused = await cs.post('/lecturers/remove', { ids: [a, b, peter] });
+    expect(refused.status).toBe(409);
+    const err = body(refused).error!;
+    expect(err.code).toBe('TEACHING_IN_USE');
+    expect(err.message).toContain('Peter Kamami (teaches');
+    expect((err.details as { inUse: Array<{ id: string; groups: number }> }).inUse.map((l) => l.id)).toEqual([peter]);
+    expect(await names()).toEqual(expect.arrayContaining([a, b, c, peter]));
+
+    // Another department can't remove them, and neither can an empty or malformed list.
+    expect((await edu.post('/lecturers/remove', { ids: [a] })).status).toBe(404);
+    expect((await cs.post('/lecturers/remove', { ids: [] })).status).toBe(400);
+    expect((await cs.post('/lecturers/remove', { ids: ['not-a-uuid'] })).status).toBe(400);
+
+    const done = await cs.post('/lecturers/remove', { ids: [a, b, a] });
+    expect(done.status).toBe(200);
+    expect(body<{ removed: number }>(done).data.removed).toBe(2);
+    const left = await names();
+    expect(left).not.toContain(a);
+    expect(left).not.toContain(b);
+    expect(left).toContain(c);
+  });
+
+  it('says why when a lecturer who sets an exam paper is removed', async () => {
+    const examiner = body<{ id: string }>(await cs.post('/lecturers', { fullName: 'Exam Setter', staffNumber: 'STF/0999' })).data.id;
+    const { rows: [l] } = await pool.query<{ department_id: string }>(`SELECT department_id FROM teaching_lecturers WHERE id = $1`, [examiner]);
+    await pool.query(
+      `INSERT INTO teaching_exam_papers (generator_term_id, department_id, title, examiner_id) VALUES ($1, $2, 'Test paper', $3)`,
+      [TERM, l!.department_id, examiner],
+    );
+    const res = await cs.delete(`/lecturers/${examiner}`);
+    expect(res.status).toBe(409);
+    expect(body(res).error!.code).toBe('TEACHING_IN_USE');
+    expect(body(res).error!.message).toBe('Exam Setter sets 1 exam paper. Change those first, or mark them inactive.');
+    await pool.query(`DELETE FROM teaching_exam_papers WHERE examiner_id = $1`, [examiner]);
+  });
 });
 
 describe('paste from Excel', () => {

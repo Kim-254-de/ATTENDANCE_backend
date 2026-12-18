@@ -246,3 +246,13 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
   The save works even while the department's exam list is published (a department must reopen first), and then **publishes the department's list in the Director's name** (audit `TEACHING_CHANGED` / `TEACHING_PUBLISHED` with `via: GENERATOR`). Same reader and rules as the department's own upload.
 - **Why it matters:** a department's Exams tab can now show papers it didn't upload, and a publication by the Director (publication `name` is the Director's). If the department had reopened its list, what it had changed is published too.
 - **Done when:** the Exams tab's publication line reads naturally when the Director published (e.g. "Published by Dr. … (Director)").
+
+### F-14 · Medium · Remove several lecturers at once from a department's list
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/remove-many-lecturers)
+- **What changed:** new `POST /departments/teaching/lecturers/remove?term=<id>` `{ "ids": ["<lecturer uuid>", …] }` (1-1000 ids, duplicates ignored) -> `{ "removed": 2 }`.
+  All or none: if any ticked lecturer still teaches a group, sets an exam paper (examiner) or has an invigilation duty, in any term, nothing is removed and the answer is
+  `409 TEACHING_IN_USE` with `details.inUse: [{ "id", "fullName", "groups", "papers", "duties", "text" }]`, e.g. message "Nothing was removed: 1 lecturer is still in use: Peter Kamami (teaches 2 groups). Untick them, or change those first."
+  A lecturer not on the officer's own list is 404. Works while the teaching list is published, like the single delete. Each removed lecturer is audited as `lecturer.delete`.
+  Also: `DELETE /lecturers/:id` for a lecturer who is an examiner or invigilator (but teaches no group) used to fail with a misleading 409 `CONFLICT` ("references a record that does not exist"); it is now `TEACHING_IN_USE` naming the papers or duties.
+- **Why it matters:** after a paste or an allocation-document import, officers can clear many wrong lecturers in one go. The Lecturers tab now has a tick box per row, a select-all box and "Remove selected".
+- **Done when:** nothing further; listed so the frontend knows the endpoint and the error shape.
