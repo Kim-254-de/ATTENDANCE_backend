@@ -138,7 +138,8 @@ export const allocationSaveSchema = z
       year: z.number().int().min(1).max(7),
       semester: z.number().int().min(1).max(3),
       subClass: z.string().trim().max(10),
-      students: z.number().int().min(1).max(5000),
+      // 0: not given yet; the department adds it before publishing.
+      students: z.number().int().min(0).max(5000),
       mode: z.enum(['regular', 'odel', 'weekend', 'evening', 'school_based', 'part_time']),
     }).strict()).min(1).max(2000),
     lecturers: z.array(z.object({

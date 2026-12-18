@@ -42,6 +42,8 @@ export interface PlanCourse {
   studentsFrom: 'document' | 'shared' | 'missing';
   mode: CourseMode;
   servicing: string | null;
+  /** The heading gave no year or semester: taken as year 1 of the term's semester, for the department to check. */
+  yearGuessed?: boolean;
 }
 
 export interface PlanLecturer {
@@ -87,7 +89,7 @@ export interface PlanUnit {
 
 export interface PlanWarning {
   line: number | null;
-  /** 'needs_students' and 'needs_year' must be put right before saving. */
+  /** None of these stops a save. 'needs_students' must be put right before publishing. */
   code: 'needs_students' | 'needs_year' | 'no_programme_match' | 'two_titles' | 'no_option_groups' | 'listed_twice';
   message: string;
 }
@@ -208,7 +210,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
   }
   for (const course of courses) {
     if (course.students === null) {
-      warnings.push({ line: null, code: 'needs_students', message: `Give the number of students in ${course.programme} ${course.year ? `Y${course.year}S${course.semester}` : ''}${course.subClass ? ` (${course.subClass})` : ''}: the document doesn't say.` });
+      warnings.push({ line: null, code: 'needs_students', message: `${course.programme} ${course.year ? `Y${course.year}S${course.semester}` : ''}${course.subClass ? ` (${course.subClass})` : ''} has no number of students in the document: add it now or later, before publishing.` });
     }
     if (course.year === null || course.semester === null) {
       warnings.push({ line: null, code: 'needs_year', message: `Give the year and semester of ${course.programme}: its heading doesn't say ("${course.heading.slice(0, 80)}").` });

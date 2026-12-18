@@ -280,6 +280,32 @@ describe('a department uploads its allocation document', () => {
     expect(units.rows.map((r) => r.code)).toEqual(['DBUS', 'DCOMP']);
   });
 
+  it('saves a document that leaves out numbers and years; the numbers are needed before publishing', async () => {
+    const doc = await allocation([
+      'DEPARTMENT OF BUSINESS',
+      'BACHELOR OF COMMERCE',
+      [['YEAR 2 SEMESTER 2 – Rep 0700000031'], HEAD, ['BCOM 201', 'Financial Accounting', '45', '0', '3.0', 'Dee Placeholder (FT)', '0700000008']],
+      [['(MASTER OF BUSINESS ADMINISTRATION) 6 STUDENTS'], HEAD, ['MBAD 861', 'Computing for Management', '45', '0', '3.0', 'DECIA', '']],
+    ]);
+    const r = body<Review>(await biz.post('/allocation/read', { file: doc })).data;
+    expect(r.courses.map((c) => [c.programme, c.year, c.semester, c.students, (c as { yearGuessed?: boolean }).yearGuessed ?? false])).toEqual([
+      ['BACHELOR OF COMMERCE', 2, 2, null, false],
+      // No year in the heading: year 1 of the term's semester, to check.
+      ['MASTER OF BUSINESS ADMINISTRATION', 1, 1, 6, true],
+    ]);
+    // Exactly what the review gives, the missing number as 0.
+    const body0 = saveBody(r);
+    body0.courses = r.courses.map((c) => ({ key: c.key, programme: c.programme, year: c.year!, semester: c.semester!, subClass: c.subClass, students: c.students ?? 0, mode: c.mode }));
+    const res = await biz.post('/allocation', body0);
+    expect(res.status).toBe(200);
+    const b = body<BoardBody>(await biz.get('')).data;
+    expect(b.problems.map((p) => p.message)).toEqual(['Give the number of students in BACHELOR OF COMMERCE Y2S2 on the Courses tab.']);
+    expect((await biz.post('/publish')).status).toBe(409);
+    const course = body<BoardBody>(await biz.get('')).data.courses.find((c) => c.label === 'BACHELOR OF COMMERCE Y2S2')!;
+    expect((await biz.patch(`/courses/${course.id}`, { students: 40 })).status).toBe(200);
+    expect(body<BoardBody>(await biz.get('')).data.problems).toEqual([]);
+  });
+
   it('refuses a save naming a class the upload does not have', async () => {
     const bad = saveBody(review);
     bad.units[0]!.groups[0]!.members = [{ courseKey: 'nope', students: null }];

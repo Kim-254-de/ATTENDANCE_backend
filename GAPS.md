@@ -274,3 +274,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** `GET /departments/teaching` now splits what's missing: `problems` (must be fixed before publishing, as before) and a new `notices` array with `no_lecturer` and `no_staff_number` (user's decision: lecturers and staff numbers may be added after publishing; publish again then). `summary.problems` counts only `problems`; new `summary.notices`. `POST /publish` refuses (409 TEACHING_NOT_READY) only for `problems`.
 - **Why it matters:** the Publish button must be enabled when only notices are left, and the notices shown as "to add later", not as blockers.
 - **Done when:** a list with groups without lecturers publishes from the Teaching page.
+
+### F-17 · High · Nothing in an allocation document's review stops a save
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch fix/allocation-save-incomplete)
+- **What changed:** `POST /departments/teaching/allocation` takes `students: 0` for a class the document gives no number for (migration 046: a course's students may be 0, meaning "not given yet"; `PATCH /courses/:id` accepts 0 too). Such a class is a new blocking problem `no_students` ("Give the number of students in … on the Courses tab.") until it has a number. The review fills a heading with no year as year 1 of the term's semester with `yearGuessed: true`. `needs_students` now reads as "add it now or later, before publishing".
+- **Why it matters:** the review's Save is always enabled (user's decision); the Courses tab shows 0 for a class still to be numbered.
+- **Done when:** both January-April 2027 documents save straight after upload.

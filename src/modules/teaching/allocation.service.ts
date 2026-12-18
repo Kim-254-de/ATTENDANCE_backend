@@ -49,6 +49,15 @@ export async function review(ctx: Ctx, file: Buffer): Promise<AllocationReview> 
     repo.loadTerm(ctx.term.id),
   ]);
   const plan = planAllocation(doc, programmes, own.map((l) => ({ id: l.id, fullName: l.fullName })));
+  // Nothing in the review stops a save: a class whose heading gives no year is taken as year 1
+  // of this term's semester, marked for the department to check.
+  for (const c of plan.courses) {
+    if (c.year === null || c.semester === null) {
+      c.year ??= 1;
+      c.semester ??= ctx.term.semester;
+      c.yearGuessed = true;
+    }
+  }
   const listed = new Set(plan.units.map((u) => compact(u.code)));
   const gone = data.units.filter((u) => u.departmentId === ctx.department.id && !listed.has(u.codeKey));
   const inExams = await repo.unitsInExams(gone.map((u) => u.id));
