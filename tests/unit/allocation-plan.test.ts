@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest';
+import type { DocumentBlock } from '../../src/modules/teaching/exam-list.read.js';
+import { codeCell, lecturerOf, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
+import { planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
+
+/**
+ * A department's course allocation read and planned, in the shapes of the
+ * Directorate's January-April 2027 documents (Computer Science and Education),
+ * with made-up people.
+ */
+
+const p = (text: string): DocumentBlock => ({ kind: 'p', text });
+const row = (...cells: string[]): DocumentBlock => ({ kind: 'row', cells });
+const HEAD = row('Course code', 'Course Title', 'L', 'P', 'CF', 'LECTURER', 'PHONE.NO');
+
+/** Computer Science: its own classes, then servicing other departments. */
+const computing: DocumentBlock[] = [
+  p('DEPARTMENT OF COMPUTER SCIENCE AND ICT'),
+  p('JAN-APR 2027 COURSE ALLOCATION'),
+  p('BACHELOR OF SCIENCE IN COMPUTER SCIENCE'),
+  row('YEAR 1 SEMESTER 2- (80 Students) - Sam 0700000001'),
+  HEAD,
+  row('ETHI 101', 'Ethical Principles and Practices', '15', '30', '3.0', 'Dr. Amos Test (PT)', '0700000002'),
+  row('COSC 102', 'Discrete Structures', '45', '0', '3.0', 'Bea Example (FT)', '0700000003'),
+  row('TOTAL', '60', '30', '6.0', ''),
+  row('COSC 281', 'Industrial Attachment I (INTERNAL)', '0', '120', '3.0', 'Co-ordination'),
+  row('YEAR 4 SEMESTER 1- (2 students) Rep 0700000004 ODEL'),
+  HEAD,
+  row('COSC 482', 'Computer System Project 1', '30', '30', '3.0', 'Bea Example (FT)', '0700000003'),
+  p('SERVICING FOR OTHER DEPARTMENTS'),
+  p('1.DEPARTMENT OF BASIC SCIENCE'),
+  row('BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE YEAR 1 SEMESTER 2 GSS SEP 2026 INTAKE (20 STUDENTS) class rep no. 0700000005'),
+  HEAD,
+  row('COSC 103', 'Introduction to ICT skills', '30', '30', '3.0', 'Cy Sample (FT)', '0700000006'),
+  row('BACHELOR OF SCIENCE IN MATHEMATICS YEAR 1 SEMESTER 2 GSS SEP 2026 INTAKE (7 STUDENTS)'),
+  HEAD,
+  row('COSC 103', 'Introduction to ICT Skills', '30', '30', '3.0', 'Cy Sample (FT)', '0700000006'),
+  p('2.DEPARTMENT OF BUSINESS'),
+  row('BACHELOR OF COMMERCE Y1S2 (75 STUDENTS) SEPT 2026 INTAKE 0700000007-Rep'),
+  HEAD,
+  row('COSC 103', 'Introduction to ICT skills', '30', '15', '3.0', 'Dee Placeholder (FT)', '0700000008'),
+  p('3.DEPARTMENT OF DRYLAND AGRICULTURE AND NATURAL'),
+  row('BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y1S2 SEPTEMBER 2026 INTAKE (820 STUDENTS)'),
+  row('Group A: Rep 0700000009 (164-STUDENTS)'),
+  row('Group B: Rep 0700000010 (164-STUDENTS)'),
+  row('COMMON UNITS'),
+  HEAD,
+  row('COSC 103 Group A', 'Introduction to ICT Skills', '30', '30', '3.0', 'Bea Example (FT)', '0700000003'),
+  row('COSC 103 Group B', 'Introduction to ICT Skills', '30', '30', '3.0', 'Cy Sample (FT)', '0700000006'),
+];
+
+/** Education: groups by subject combination, common units per group, options, a class joining a group, and ODEL. */
+const education: DocumentBlock[] = [
+  p('DEPARTMENT OF EDUCATIONAL FOUNDATIONS, PSYCHOLOGY AND ECDE'),
+  p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+  row('BACHELOR OF EDUCATION(ARTS): Y1S2 N= 600 INTAKE: SEP 2025 C:'),
+  row('Group A1: ENGL/LITT(0700000011-Rep)(165), ECDE(30)'),
+  row('Group B: KISW/RELI(Rep-0700000012), PE/RELI (176)'),
+  row('Group C1: GEO/HIST,'),
+  row('Group U1: KISW/RELI(Rep-0700000013), RELI/COMP'),
+  row('COMMON UNITS'),
+  row('CODE', 'TITLE', 'I/L', 'P/T', 'CF', 'LECTURER', 'CONTACT'),
+  row('EDFO 112 / Group A1', 'Sociology of Education', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+  row('EDCI 101 / GROUP A1', 'Family Life Education', '30', '15', '3.0', 'DECIA', ''),
+  row('EDFO 112 / Group B', 'Sociology of Education', '30', '15', '3.0', 'Mr. Fred Tutor (PT)', '0700000015'),
+  row('EDFO 112 / Group C1', 'Sociology of Education', '30', '15', '3.0', 'Ms Gina   Lecturer (PT)', '0700000016'),
+  row('EDFO 112 / Group U', 'Sociology of Education', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+  row('SPECIALIZATION UNITS'),
+  row('RELIGION OPTION'),
+  row('RELI 103 Group A', 'Foundations of Religion', '30', '15', '3.0', 'Hal Pastor', '0700000017'),
+  row('RELI 103 Group B', 'Foundations of Religion', '30', '15', '3.0', 'Ida Scholar', '0700000018'),
+  row('ENGLISH OPTION'),
+  row('ENGL 103A (A1)', 'Origins and Development of the English Language', '30', '15', '3.0', 'Dr. Jo Linguist', '0700000019'),
+  row('BACHELOR OF EDUCATION IN EARLY CHILDHOOD DEVELOPMENT EDUCATION INTAKE: SEP 2026 Y1S2 C: (30) (GROUP A1)'),
+  row('EDFO 112', 'Sociology of Education', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+  row('EDCI 352 Group A', 'Teaching Practice II', '30', '30', '6.0', ''),
+  p('COURSE ALLOCATION JAN-APRIL 2027 (ODEL)'),
+  row('BACHELOR OF EDUCATION (ARTS) Y1S2, N= 5    MAY 2026 ODEL'),
+  row('COMMON UNITS'),
+  row('EDFO 112', 'Sociology of Education', '30', '15', '3.0', 'Mr. Kim Distance (PT)', '0700000020'),
+  p('POSTGRADUATE PROGRAMMES'),
+  row('(MASTER OF ARTS IN RELIGION) 7 STUDENTS'),
+  HEAD,
+  row('COSC 801', 'Computer Use and Application in Research', '30', '30', '3.0', 'Dr. Joseph (PT) Researcher', '0700000021'),
+];
+
+const label = (plan: ReturnType<typeof planAllocation>, key: string) => {
+  const c = plan.courses.find((x) => x.key === key)!;
+  return `${c.programme} Y${c.year}S${c.semester}${c.subClass ? ` (${c.subClass})` : ''}`;
+};
+const groupsOf = (plan: ReturnType<typeof planAllocation>, code: string) =>
+  plan.units.find((u) => u.code === code)!.groups.map((g) => ({
+    label: g.label,
+    lecturer: g.lecturerKey,
+    note: g.lecturerNote,
+    members: g.members.map((m) => (m.students ? `${label(plan, m.courseKey)}=${m.students}` : label(plan, m.courseKey))),
+  }));
+
+describe('reading the cells', () => {
+  it('reads group names in every way the documents write them', () => {
+    expect(codeCell('EDFO 112 / Group A1')).toEqual({ code: 'EDFO 112', group: 'A1', groupOf: null });
+    expect(codeCell('COSC 103 Group A')).toEqual({ code: 'COSC 103', group: 'A', groupOf: null });
+    expect(codeCell('HIST 131C')).toEqual({ code: 'HIST 131', group: 'C', groupOf: null });
+    expect(codeCell('HIST 152 D')).toEqual({ code: 'HIST 152', group: 'D', groupOf: null });
+    expect(codeCell('ENGL 103D(A2)')).toEqual({ code: 'ENGL 103', group: 'D', groupOf: 'A2' });
+    expect(codeCell('HIST 131 / /120A')).toEqual({ code: 'HIST 131', group: 'A', groupOf: null });
+    expect(codeCell('DIIT 0241')).toEqual({ code: 'DIIT 0241', group: null, groupOf: null });
+    expect(codeCell('Course code')).toBeNull();
+  });
+
+  it('reads a lecturer, and no lecturer from a department code', () => {
+    expect(lecturerOf('Dr. Joseph (PT) Kithinji', '0725 000 000')).toMatchObject({ title: 'Dr.', fullName: 'Joseph Kithinji', employmentType: 'part_time', phone: '0725 000 000' });
+    expect(lecturerOf('Ms Gladys    Karimi Rwaimba (PT)', '')).toMatchObject({ title: 'Ms.', fullName: 'Gladys Karimi Rwaimba' });
+    expect(lecturerOf('Sister Dionisia Weveti (FT)', '')).toMatchObject({ title: 'Sister', employmentType: 'full_time' });
+    for (const note of ['DECIA', 'SOCIAL SCIENCES', 'DBUST', 'Hospitality section', 'Co-ordination', '']) expect(lecturerOf(note, '')).toBeNull();
+  });
+
+  it('reads the number of students, never a phone number', () => {
+    expect(studentsIn('YEAR 2 SEMESTER 2- (38 Students)- Daniel 0110991124')).toBe(38);
+    expect(studentsIn('BACHELOR OF EDUCATION(ARTS): Y1S2 N= 4000 INTAKE: SEP 2025 C:')).toBe(4000);
+    expect(studentsIn('POSTGRADUATE DIPLOMA IN EDUCATION Y2S1 N=(21) Intake Jan 2026')).toBe(21);
+    expect(studentsIn('… Y1S2 C: (30) (GROUP A1)')).toBe(30);
+    expect(studentsIn('… Y1S2 2026 -SEPTEMBER INTAKE (50 GSS) Naftaly – 0762672304')).toBe(50);
+    expect(studentsIn('… Y1S2 APPLIED PHYSICS GSS (XX STUDENTS) Class Rep Andrew 0707946924')).toBeNull();
+    expect(studentsIn('YEAR 3 SEMESTER 1 –Kyalo 0795327617 Students')).toBeNull();
+  });
+
+  it('gives hours a week from the credit factor', () => {
+    expect(weeklyHoursOf([{ lecture: 30, practical: 30, cf: 3 }])).toBe(3);
+    expect(weeklyHoursOf([{ lecture: 30, practical: 30, cf: 30 }])).toBe(3);
+    expect(weeklyHoursOf([{ lecture: null, practical: null, cf: null }])).toBe(3);
+  });
+});
+
+describe('a Computer Science allocation', () => {
+  const doc = readAllocationBlocks(computing);
+  const plan = planAllocation(doc, [{ code: 'BSC.COMP SCI', name: 'Bachelor of Science in Computer Science' }], []);
+
+  it('reads each class with its students and mode, and leaves out what isn\'t taught on campus', () => {
+    expect(doc.department).toBe('DEPARTMENT OF COMPUTER SCIENCE AND ICT');
+    expect(doc.cohorts.map((c) => [c.programmeName, c.year, c.semester, c.students, c.mode])).toEqual([
+      ['BACHELOR OF SCIENCE IN COMPUTER SCIENCE', 1, 2, 80, 'regular'],
+      ['BACHELOR OF SCIENCE IN COMPUTER SCIENCE', 4, 1, 2, 'odel'],
+      ['BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE', 1, 2, 20, 'regular'],
+      ['BACHELOR OF SCIENCE IN MATHEMATICS', 1, 2, 7, 'regular'],
+      ['BACHELOR OF COMMERCE', 1, 2, 75, 'regular'],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION', 1, 2, 820, 'regular'],
+    ]);
+    expect(doc.cohorts[2]!.servicing).toBe('DEPARTMENT OF BASIC SCIENCE');
+    expect(doc.skipped.map((s) => s.code)).toEqual(['COSC 281']);
+  });
+
+  it('matches programmes to the timetable system\'s codes', () => {
+    expect(plan.courses[0]).toMatchObject({ programme: 'BSC.COMP SCI', programmeMatched: true, students: 80 });
+    expect(plan.courses.find((c) => c.programmeName === 'BACHELOR OF COMMERCE')).toMatchObject({ programme: 'BACHELOR OF COMMERCE', programmeMatched: false });
+  });
+
+  it('puts the same unit with the same lecturer under several classes in one class, and keeps the groups a class defines', () => {
+    expect(groupsOf(plan, 'COSC 103')).toEqual([
+      { label: 'C', lecturer: 'cysample', note: '', members: ['BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE Y1S2', 'BACHELOR OF SCIENCE IN MATHEMATICS Y1S2'] },
+      { label: 'D', lecturer: 'deeplaceholder', note: '', members: ['BACHELOR OF COMMERCE Y1S2'] },
+      { label: 'A', lecturer: 'beaexample', note: '', members: ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y1S2 (A)'] },
+      { label: 'B', lecturer: 'cysample', note: '', members: ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y1S2 (B)'] },
+    ]);
+    expect(plan.units.find((u) => u.code === 'COSC 103')!.groups[0]!.merged).toBe(true);
+    expect(plan.lecturers.map((l) => l.fullName)).toEqual(['Amos Test', 'Bea Example', 'Cy Sample', 'Dee Placeholder']);
+  });
+});
+
+describe('an Education allocation', () => {
+  const doc = readAllocationBlocks(education);
+  const plan = planAllocation(doc, [], [{ id: 'existing-eve', fullName: 'Eve Teacher' }]);
+
+  it('reads the groups a class heading defines', () => {
+    expect(doc.cohorts[0]!.groups.map((g) => [g.label, g.subjects, g.students])).toEqual([
+      ['A1', ['ENGL', 'LITT', 'ECDE'], 165],
+      ['B', ['KISW', 'RELI', 'PE'], 176],
+      ['C1', ['GEO', 'HIST'], null],
+      ['U1', ['KISW', 'RELI', 'COMP'], null],
+    ]);
+    expect(doc.cohorts[1]).toMatchObject({ students: 30, joinsGroup: 'A1' });
+    expect(doc.cohorts[2]).toMatchObject({ mode: 'odel', students: 5 });
+    expect(doc.cohorts[3]).toMatchObject({ programmeName: 'MASTER OF ARTS IN RELIGION', year: null, students: 7, mode: 'regular' });
+    expect(doc.skipped.map((s) => s.code)).toEqual(['EDCI 352']);
+  });
+
+  it('makes each group a class, giving groups with no number an even share of the rest', () => {
+    const groups = plan.courses.filter((c) => c.cohortId === 'c1').map((c) => [c.subClass, c.students, c.studentsFrom]);
+    // 600 - 165 - 176 = 259 over C1 and U1.
+    expect(groups).toEqual([['A1', 165, 'document'], ['B', 176, 'document'], ['C1', 129, 'shared'], ['U1', 129, 'shared']]);
+    expect(plan.warnings.filter((w) => w.code === 'needs_year')).toHaveLength(1);
+  });
+
+  it('gives a common unit to each group, with the class taught with group A1 joining it', () => {
+    expect(groupsOf(plan, 'EDFO 112')).toEqual([
+      { label: 'A1', lecturer: 'eveteacher', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)', 'BACHELOR OF EDUCATION IN EARLY CHILDHOOD DEVELOPMENT EDUCATION Y1S2'] },
+      { label: 'B', lecturer: 'fredtutor', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)'] },
+      { label: 'C1', lecturer: 'ginalecturer', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (C1)'] },
+      // "Group U" is the heading's U1.
+      { label: 'U', lecturer: 'eveteacher', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)'] },
+      // The ODEL class is a class of its own, beside the regular one.
+      { label: 'A', lecturer: 'kimdistance', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (ODEL)'] },
+    ]);
+    expect(groupsOf(plan, 'EDCI 101')).toEqual([{ label: 'A1', lecturer: null, note: 'DECIA', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
+  });
+
+  it('splits an option\'s groups evenly over the groups taking the subject', () => {
+    // RELI is in B and U1: each of the option's two groups takes half of each.
+    expect(groupsOf(plan, 'RELI 103')).toEqual([
+      { label: 'A', lecturer: 'halpastor', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)=88', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)=65'] },
+      // Shares that add up: U1's 129 is 65 and 64.
+      { label: 'B', lecturer: 'idascholar', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)=88', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)=64'] },
+    ]);
+    expect(plan.units.find((u) => u.code === 'RELI 103')!.groups.every((g) => g.shared)).toBe(true);
+    // A group named in brackets takes that group only.
+    expect(groupsOf(plan, 'ENGL 103')).toEqual([{ label: 'A', lecturer: 'jolinguist', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
+  });
+
+  it('knows a lecturer already on the list by name', () => {
+    expect(plan.lecturers.find((l) => l.key === 'eveteacher')!.existingId).toBe('existing-eve');
+    expect(plan.lecturers.find((l) => l.key === 'josephresearcher')).toMatchObject({ title: 'Dr.', employmentType: 'part_time' });
+  });
+});

@@ -128,6 +128,46 @@ export type LetterQuery = z.infer<typeof letterQuerySchema>;
 // -- the uploaded exam list (exam-list.service.ts) -------------------------------------------------
 
 /** The department's exam list as a .docx, base64 (the JSON body limit on this path allows ~5 MB). */
+/** POST /allocation: the reviewed allocation document, as the review gave it and the department corrected it. */
+const hoursValue = z.number().min(0).max(500).nullable();
+export const allocationSaveSchema = z
+  .object({
+    courses: z.array(z.object({
+      key: z.string().min(1).max(400),
+      programme: z.string().trim().min(1).max(64),
+      year: z.number().int().min(1).max(7),
+      semester: z.number().int().min(1).max(3),
+      subClass: z.string().trim().max(10),
+      students: z.number().int().min(1).max(5000),
+      mode: z.enum(['regular', 'odel', 'weekend', 'evening', 'school_based', 'part_time']),
+    }).strict()).min(1).max(2000),
+    lecturers: z.array(z.object({
+      key: z.string().min(1).max(255),
+      title: z.string().trim().max(30),
+      fullName: z.string().trim().min(1).max(255),
+      employmentType: z.enum(['full_time', 'part_time']),
+      phone: z.string().trim().max(40),
+    }).strict()).max(2000),
+    units: z.array(z.object({
+      code: z.string().trim().min(2).max(64),
+      title: z.string().trim().min(1).max(255),
+      weeklyHours: z.number().int().min(1).max(20),
+      classLength: z.number().int().min(1).max(6),
+      roomType: z.enum(['lecture_hall', 'lab', 'seminar']),
+      groups: z.array(z.object({
+        label: z.string().trim().max(40),
+        lecturerKey: z.string().min(1).max(255).nullable(),
+        lecturerNote: z.string().trim().max(80).optional(),
+        lectureHours: hoursValue,
+        practicalHours: hoursValue,
+        cfHours: hoursValue,
+        members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(1).max(5000).nullable() }).strict()).min(1).max(200),
+      }).passthrough()).min(1).max(200),
+    }).passthrough()).min(1).max(1500),
+  })
+  .passthrough();
+export type AllocationSaveBody = z.infer<typeof allocationSaveSchema>;
+
 export const examListFileSchema = z.object({ file: z.string().min(1).max(7_000_000) }).strict();
 export type ExamListFileInput = z.infer<typeof examListFileSchema>;
 

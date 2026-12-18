@@ -83,6 +83,7 @@ interface BoardBody {
   units: Array<{ id: string; code: string; servicing: boolean; changedSincePublished: boolean; groups: Array<{ id: string; key: string; label: string; students: number; lecturer: string | null; meetings: unknown[] }> }>;
   lecturers: Array<{ id: string; fullName: string; weeklyHours: number }>;
   problems: Array<{ code: string; message: string }>;
+  notices: Array<{ code: string; message: string }>;
 }
 
 let cs: ReturnType<typeof api>;
@@ -137,16 +138,21 @@ describe('a department enters, publishes and the Generator reads it', () => {
     expect(b.problems.map((p) => p.code)).toEqual(['no_units']);
   });
 
-  it('enters courses, and refuses a cohort twice', async () => {
+  it('enters courses, and refuses a cohort twice on its own list', async () => {
     const a = await cs.post('/courses', { programme: 'bsc.comp  sci', year: 1, semester: 1, students: 100 });
     expect(a.status).toBe(201);
     expect(body<{ label: string }>(a).data.label).toBe('BSC.COMP SCI Y1S1');
     y1 = body<{ id: string }>(a).data.id;
     y2 = body<{ id: string }>(await cs.post('/courses', { programme: 'BSC.COMP SCI', year: 2, semester: 1, students: 60 })).data.id;
 
-    const again = await edu.post('/courses', { programme: 'BSC.COMP SCI', year: 1, semester: 1, students: 5 });
-    expect(again.status).toBe(409);
-    expect(body(again).error!.message).toContain('DCOMP');
+    const twice = await cs.post('/courses', { programme: 'BSC.COMP SCI', year: 1, semester: 1, students: 5 });
+    expect(twice.status).toBe(409);
+    expect(body(twice).error!.message).toBe('BSC.COMP SCI Y1S1 is already on your list.');
+
+    // Another department may list the same cohort for its own units (the Generator takes the two as one class row).
+    const shared = await edu.post('/courses', { programme: 'BSC.COMP SCI', year: 1, semester: 1, students: 5 });
+    expect(shared.status).toBe(201);
+    expect((await edu.delete(`/courses/${body<{ id: string }>(shared).data.id}`)).status).toBe(200);
   });
 
   it('keeps its own lecturer list', async () => {
@@ -165,10 +171,15 @@ describe('a department enters, publishes and the Generator reads it', () => {
     const b = body<BoardBody>(await cs.get('')).data;
     expect(b.units[0]!.code).toBe('COSC 103');
     expect(b.units[0]!.groups.map((g) => [g.key, g.students])).toEqual([['COSC103-MAIN', 160]]);
-    expect(b.problems.map((p) => p.code)).toEqual(['no_lecturer']);
+    // A missing lecturer can be added after publishing: a notice, not a problem.
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.code)).toEqual(['no_lecturer']);
 
-    const taken = await edu.post('/units', { code: 'COSC103', title: 'X', weeklyHours: 3, classLength: 1, courseIds: [y1] });
-    expect(taken.status).toBe(409);
+    expect((await cs.post('/units', { code: 'COSC103', title: 'X', weeklyHours: 3, classLength: 1, courseIds: [y1] })).status).toBe(409);
+    // Another department may list the same unit for its own students.
+    const shared = await edu.post('/units', { code: 'COSC103', title: 'X', weeklyHours: 3, classLength: 1, courseIds: [y1] });
+    expect(shared.status).toBe(201);
+    expect((await edu.delete(`/units/${body<{ id: string }>(shared).data.id}`)).status).toBe(200);
   });
 
   it('splits it into groups, checking each course\'s students add up', async () => {

@@ -1,0 +1,288 @@
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { parse } from 'dotenv';
+import type { Express } from 'express';
+import pg from 'pg';
+import request from 'supertest';
+import { Document, Packer, Paragraph, Table, TableCell, TableRow } from 'docx';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * A department uploads its course allocation (Word) on the Teaching page,
+ * against a real Postgres database with the Timetable Generator stubbed at
+ * `fetch`: the document is read and reviewed, saved as the department's
+ * courses, lecturers, units and groups, uploaded again to update it, and
+ * another department lists the same unit and class for its own students.
+ * Made-up people; the shapes are the Directorate's January-April 2027 ones.
+ */
+const TEST_DB = 'attendance_allocation_upload_test';
+const realUrl = parse(fs.readFileSync(new URL('../../.env', import.meta.url)))['DATABASE_URL']!;
+const adminUrl = new URL(realUrl); adminUrl.pathname = '/postgres';
+
+const GENERATOR = 'https://generator.test.local';
+process.env.GENERATOR_BASE_URL = GENERATOR;
+process.env.GENERATOR_API_KEY = 'generator-key';
+
+const TERM = 'term-2026-1';
+const generator = {
+  terms: [{ id: TERM, academic_year: '2026/2027', semester: 1, name: 'September - December 2026', published_version: null as number | null }],
+  times: { published_version: null as number | null, classes: {} as Record<string, unknown[]> },
+};
+
+const realFetch = globalThis.fetch;
+vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+  const url = String(input instanceof Request ? input.url : input);
+  if (!url.startsWith(GENERATOR)) return realFetch(input, init);
+  const headers = new Headers(init?.headers);
+  if (headers.get('X-API-Key') !== 'generator-key') return new Response('{}', { status: 401 });
+  const path = url.slice(GENERATOR.length);
+  const json = (data: unknown) => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  if (path === '/api/integrations/attendance/terms') return json(generator.terms);
+  if (path === `/api/integrations/attendance/terms/${TERM}/times`) return json(generator.times);
+  return new Response('{}', { status: 404 });
+});
+
+let app: Express;
+let pool: pg.Pool;
+
+interface Body<T = Record<string, unknown>> { data: T; error?: { code: string; message: string; details?: unknown } }
+const body = <T = Record<string, unknown>>(res: request.Response) => res.body as Body<T>;
+const uniq = (() => { let n = 0; return () => ++n; })();
+
+async function makeOfficer(fullName: string, departmentId: string) {
+  const n = uniq();
+  const { rows: [u] } = await pool.query<{ id: string }>(
+    `INSERT INTO users (email, password_hash, full_name, role, status, email_verified_at)
+     VALUES ($1, 'x', $2, 'DEPARTMENT', 'ACTIVE', NOW()) RETURNING id`,
+    [`officer${n}@uni.ac.ke`, fullName]);
+  await pool.query(`INSERT INTO department_profiles (user_id, department_id, title) VALUES ($1, $2, 'Dr.')`, [u!.id, departmentId]);
+  const sessionId = randomUUID();
+  await pool.query(
+    `INSERT INTO auth_sessions (id, user_id, refresh_token_hash, expires_at) VALUES ($1, $2, 'x', NOW() + INTERVAL '1 hour')`,
+    [sessionId, u!.id]);
+  const { signAccessToken } = await import('../../src/modules/auth/auth.session.js');
+  return `Bearer ${await signAccessToken({ userId: u!.id, sessionId, role: 'DEPARTMENT' })}`;
+}
+
+async function makeDepartment(name: string, code: string): Promise<string> {
+  const { rows: [d] } = await pool.query<{ id: string }>(`INSERT INTO departments (name, code) VALUES ($1, $2) RETURNING id`, [name, code]);
+  return d!.id;
+}
+
+const api = (auth: string) => ({
+  get: (path: string) => request(app).get(`/api/v1/departments/teaching${path}`).set('Authorization', auth),
+  post: (path: string, data?: object) => request(app).post(`/api/v1/departments/teaching${path}`).set('Authorization', auth).send(data),
+  patch: (path: string, data?: object) => request(app).patch(`/api/v1/departments/teaching${path}`).set('Authorization', auth).send(data),
+  put: (path: string, data?: object) => request(app).put(`/api/v1/departments/teaching${path}`).set('Authorization', auth).send(data),
+  delete: (path: string) => request(app).delete(`/api/v1/departments/teaching${path}`).set('Authorization', auth),
+});
+
+
+const HEAD = ['Course code', 'Course Title', 'L', 'P', 'CF', 'LECTURER', 'PHONE.NO'];
+
+/** A .docx of headings and tables: a string is a paragraph, an array of rows a table. */
+async function allocation(parts: Array<string | string[][]>): Promise<string> {
+  const cell = (text: string) => new TableCell({ children: [new Paragraph(text)] });
+  const doc = new Document({
+    sections: [{
+      children: parts.map((part) => (typeof part === 'string'
+        ? new Paragraph(part)
+        : new Table({ rows: part.map((r) => new TableRow({ children: r.map(cell) })) }))),
+    }],
+  });
+  return (await Packer.toBuffer(doc)).toString('base64');
+}
+
+const computing = (withDiscrete: boolean) => allocation([
+  'DEPARTMENT OF COMPUTER SCIENCE AND ICT',
+  'BACHELOR OF SCIENCE IN COMPUTER SCIENCE',
+  [
+    ['YEAR 1 SEMESTER 2- (80 Students) - Sam 0700000001'],
+    HEAD,
+    ['COSC 120', 'Fundamentals of Computer Programming', '30', '30', '3.0', 'Dr. Amos Test (PT)', '0700000002'],
+    ...(withDiscrete ? [['COSC 102', 'Discrete Structures', '45', '0', '3.0', 'Bea Example (FT)', '0700000003']] : []),
+    ['COSC 281', 'Industrial Attachment I (INTERNAL)', '0', '120', '3.0', 'Co-ordination'],
+  ],
+  'SERVICING FOR OTHER DEPARTMENTS',
+  '1.DEPARTMENT OF BUSINESS',
+  [
+    ['BACHELOR OF COMMERCE Y1S2 (75 STUDENTS) SEPT 2026 INTAKE 0700000007-Rep'],
+    HEAD,
+    ['COSC 103', 'Introduction to ICT skills', '30', '15', '3.0', 'Cy Sample (FT)', '0700000006'],
+    [''],
+    ['BACHELOR OF PROCUREMENT & LOGISTICS MANAGEMENT Y1S2(80-STUDENTS) SEPT 2026'],
+    HEAD,
+    ['COSC 103', 'Introduction to ICT skills', '45', '0', '3.0', 'Cy Sample (FT)', '0700000006'],
+    [''],
+    ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y1S2 SEPTEMBER 2026 INTAKE (820 STUDENTS)'],
+    ['Group A: Rep 0700000009 (410-STUDENTS)'],
+    ['Group B: (410-STUDENTS)'],
+    ['COMMON UNITS'],
+    HEAD,
+    ['COSC 103 Group A', 'Introduction to ICT Skills', '30', '30', '3.0', 'Bea Example (FT)', '0700000003'],
+    ['COSC 103 Group B', 'Introduction to ICT Skills', '30', '30', '3.0', 'DECIA', ''],
+  ],
+]);
+
+interface Review {
+  department: string;
+  courses: Array<{ key: string; programme: string; programmeName: string; year: number | null; semester: number | null; subClass: string; students: number | null; mode: string; servicing: string | null }>;
+  lecturers: Array<{ key: string; title: string; fullName: string; employmentType: 'full_time' | 'part_time'; phone: string; existingId: string | null }>;
+  units: Array<{ code: string; title: string; weeklyHours: number; classLength: number; roomType: string; groups: Array<{ label: string; lecturerKey: string | null; lecturerNote: string; merged: boolean; members: Array<{ courseKey: string; students: number | null }> }> }>;
+  skipped: Array<{ code: string }>;
+  warnings: Array<{ code: string; message: string }>;
+  removes: string[];
+  keeps: string[];
+  summary: { courses: number; units: number; groups: number; mergedGroups: number; newLecturers: number; mustFix: number };
+}
+
+interface BoardBody {
+  courses: Array<{ id: string; label: string; students: number }>;
+  units: Array<{ code: string; groups: Array<{ label: string; students: number; lecturer: string | null; lecturerNote: string }> }>;
+  lecturers: Array<{ fullName: string; phone: string }>;
+  problems: Array<{ code: string; message: string }>;
+  notices: Array<{ code: string; message: string }>;
+}
+
+/** What the review gave, as the save takes it. */
+const saveBody = (r: Review) => ({
+  courses: r.courses.map((c) => ({ key: c.key, programme: c.programme, year: c.year ?? 1, semester: c.semester ?? 1, subClass: c.subClass, students: c.students ?? 1, mode: c.mode })),
+  lecturers: r.lecturers.map((l) => ({ key: l.key, title: l.title, fullName: l.fullName, employmentType: l.employmentType, phone: l.phone })),
+  units: r.units.map((u) => ({
+    code: u.code, title: u.title, weeklyHours: u.weeklyHours, classLength: u.classLength, roomType: u.roomType,
+    groups: u.groups.map((g) => ({ label: g.label, lecturerKey: g.lecturerKey, lecturerNote: g.lecturerNote, lectureHours: null, practicalHours: null, cfHours: null, members: g.members })),
+  })),
+});
+
+let cs: ReturnType<typeof api>;
+let biz: ReturnType<typeof api>;
+
+beforeAll(async () => {
+  const admin = new pg.Client({ connectionString: adminUrl.toString() });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${TEST_DB}`);
+  await admin.end();
+
+  const testUrl = new URL(realUrl); testUrl.pathname = `/${TEST_DB}`;
+  process.env.DATABASE_URL = testUrl.toString();
+  pool = new pg.Pool({ connectionString: testUrl.toString() });
+  for (const f of fs.readdirSync(new URL('../../db/migrations/', import.meta.url)).sort()) {
+    await pool.query(fs.readFileSync(new URL(`../../db/migrations/${f}`, import.meta.url), 'utf8'));
+  }
+  app = (await import('../../src/app.js')).createApp();
+  cs = api(await makeOfficer('Dee Officer', await makeDepartment('Computer Science', 'DCOMP')));
+  biz = api(await makeOfficer('Bo Officer', await makeDepartment('Business', 'DBUS')));
+}, 60_000);
+
+beforeEach(async () => {
+  (await import('../../src/modules/teaching/teaching.service.js')).clearTermsCache();
+});
+
+afterAll(async () => {
+  await pool.end();
+  await (await import('../../src/db/database.js')).closeDatabase();
+  const admin = new pg.Client({ connectionString: adminUrl.toString() });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
+  await admin.end();
+});
+
+describe('a department uploads its allocation document', () => {
+  let review: Review;
+
+  it('refuses a file that is not a Word document', async () => {
+    const res = await cs.post('/allocation/read', { file: Buffer.from('not a docx').toString('base64') });
+    expect(res.status).toBe(422);
+  });
+
+  it('reads the document into classes, lecturers, units and groups, storing nothing', async () => {
+    const res = await cs.post('/allocation/read', { file: await computing(true) });
+    expect(res.status).toBe(200);
+    review = body<Review>(res).data;
+    expect(review.department).toBe('DEPARTMENT OF COMPUTER SCIENCE AND ICT');
+    expect(review.courses.map((c) => [c.programme, c.year, c.semester, c.subClass, c.students])).toEqual([
+      ['BACHELOR OF SCIENCE IN COMPUTER SCIENCE', 1, 2, '', 80],
+      ['BACHELOR OF COMMERCE', 1, 2, '', 75],
+      ['BACHELOR OF PROCUREMENT & LOGISTICS MANAGEMENT', 1, 2, '', 80],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION', 1, 2, 'A', 410],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION', 1, 2, 'B', 410],
+    ]);
+    const cosc103 = review.units.find((u) => u.code === 'COSC 103')!;
+    expect(cosc103.groups.map((g) => [g.label, g.lecturerKey, g.lecturerNote, g.merged, g.members.length])).toEqual([
+      ['C', 'cysample', '', true, 2],
+      ['A', 'beaexample', '', false, 1],
+      ['B', null, 'DECIA', false, 1],
+    ]);
+    expect(review.skipped.map((s) => s.code)).toEqual(['COSC 281']);
+    expect(review.summary).toMatchObject({ courses: 5, units: 3, groups: 5, mergedGroups: 1, newLecturers: 3, mustFix: 0 });
+    expect(body<BoardBody>(await cs.get('')).data.units).toEqual([]);
+  });
+
+  it('saves it as the department\'s teaching list, all at once', async () => {
+    const res = await cs.post('/allocation', saveBody(review));
+    expect(res.status).toBe(200);
+    expect(body(res).data).toEqual({
+      courses: { created: 5, updated: 0, removed: 0 },
+      lecturers: { created: 3, reused: 0 },
+      units: { created: 3, updated: 0, removed: 0, kept: [] },
+      groups: 5,
+    });
+    const b = body<BoardBody>(await cs.get('')).data;
+    const cosc103 = b.units.find((u) => u.code === 'COSC 103')!;
+    // One class of Commerce and Procurement (same unit, same lecturer), sized for both.
+    expect(cosc103.groups.map((g) => [g.label, g.students, g.lecturer])).toEqual([
+      ['GR A', 410, 'Bea Example (FT)'],
+      ['GR B', 410, null],
+      ['GR C', 155, 'Cy Sample (FT)'],
+    ]);
+    expect(b.lecturers.map((l) => [l.fullName, l.phone])).toEqual([['Amos Test', '0700000002'], ['Bea Example', '0700000003'], ['Cy Sample', '0700000006']]);
+    // Group B's lecturer is DECIA's to name: it says so, and doesn't hold up publishing.
+    expect(cosc103.groups.find((g) => g.label === 'GR B')!.lecturerNote).toBe('DECIA');
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.code)).toEqual(['no_staff_number', 'no_staff_number', 'no_staff_number']);
+    // Lecturers' staff numbers can come later: the list publishes without them.
+    expect((await cs.post('/publish')).status).toBe(200);
+    expect((await cs.post('/reopen')).status).toBe(200);
+  });
+
+  it('updates the list in place when uploaded again, removing what the document no longer lists', async () => {
+    const again = body<Review>(await cs.post('/allocation/read', { file: await computing(false) })).data;
+    expect(again.removes).toEqual(['COSC 102']);
+    expect(again.lecturers.filter((l) => l.existingId).map((l) => l.fullName)).toEqual(['Amos Test', 'Cy Sample', 'Bea Example']);
+    const res = await cs.post('/allocation', saveBody(again));
+    expect(body(res).data).toEqual({
+      courses: { created: 0, updated: 5, removed: 0 },
+      lecturers: { created: 0, reused: 3 },
+      units: { created: 0, updated: 2, removed: 1, kept: [] },
+      groups: 4,
+    });
+    expect(body<BoardBody>(await cs.get('')).data.units.map((u) => u.code)).toEqual(['COSC 103', 'COSC 120']);
+  });
+
+  it('lets another department list the same unit and class for its own students', async () => {
+    const doc = await allocation([
+      'DEPARTMENT OF BUSINESS',
+      'BACHELOR OF COMMERCE',
+      [['YEAR 1 SEMESTER 2 (75 Students)'], HEAD, ['COSC 103', 'Introduction to ICT skills', '30', '15', '3.0', 'Cy Sample (FT)', '0700000006']],
+    ]);
+    const r = body<Review>(await biz.post('/allocation/read', { file: doc })).data;
+    const res = await biz.post('/allocation', saveBody(r));
+    expect(res.status).toBe(200);
+    const { rows } = await pool.query<{ code: string }>(
+      `SELECT d.code FROM teaching_courses c JOIN departments d ON d.id = c.department_id
+        WHERE c.programme = 'BACHELOR OF COMMERCE' AND c.year = 1 AND c.semester = 2 ORDER BY d.code`,
+    );
+    expect(rows.map((r) => r.code)).toEqual(['DBUS', 'DCOMP']);
+    const units = await pool.query<{ code: string }>(
+      `SELECT d.code FROM teaching_units u JOIN departments d ON d.id = u.department_id WHERE u.code_key = 'COSC103' ORDER BY d.code`,
+    );
+    expect(units.rows.map((r) => r.code)).toEqual(['DBUS', 'DCOMP']);
+  });
+
+  it('refuses a save naming a class the upload does not have', async () => {
+    const bad = saveBody(review);
+    bad.units[0]!.groups[0]!.members = [{ courseKey: 'nope', students: null }];
+    expect((await cs.post('/allocation', bad)).status).toBe(400);
+  });
+});

@@ -39,6 +39,8 @@ export interface GroupRow {
   id: string;
   label: string;
   lecturerId: string | null;
+  /** Who names the lecturer when the department doesn't ("DECIA"); '' otherwise. */
+  lecturerNote: string;
   lectureHours: number | null;
   practicalHours: number | null;
   cfHours: number | null;
@@ -161,10 +163,10 @@ export async function loadTerm(termId: string, departmentIds: string[] = [], cli
     client,
   );
   const groups = await query<{
-    id: string; unit_id: string; label: string; lecturer_id: string | null;
+    id: string; unit_id: string; label: string; lecturer_id: string | null; lecturer_note: string;
     lecture_hours: string | null; practical_hours: string | null; cf_hours: string | null;
   }>(
-    `SELECT g.id, g.unit_id, g.label, g.lecturer_id, g.lecture_hours, g.practical_hours, g.cf_hours
+    `SELECT g.id, g.unit_id, g.label, g.lecturer_id, g.lecturer_note, g.lecture_hours, g.practical_hours, g.cf_hours
        FROM teaching_groups g JOIN teaching_units u ON u.id = g.unit_id
       WHERE u.generator_term_id = $1
       ORDER BY g.label`,
@@ -202,6 +204,7 @@ export async function loadTerm(termId: string, departmentIds: string[] = [], cli
       id: g.id,
       label: g.label,
       lecturerId: g.lecturer_id,
+      lecturerNote: g.lecturer_note,
       lectureHours: num(g.lecture_hours),
       practicalHours: num(g.practical_hours),
       cfHours: num(g.cf_hours),
@@ -434,6 +437,8 @@ export async function setUnitCourses(client: PoolClient, unitId: string, courseI
 export interface GroupValues {
   label: string;
   lecturerId: string | null;
+  /** Absent: '' for a new group, kept for one kept by label. */
+  lecturerNote?: string;
   lectureHours: number | null;
   practicalHours: number | null;
   cfHours: number | null;
@@ -448,12 +453,13 @@ export async function replaceGroups(client: PoolClient, unitId: string, groups: 
   await client.query(`DELETE FROM teaching_groups WHERE unit_id = $1 AND NOT (label = ANY($2::text[]))`, [unitId, groups.map((g) => g.label)]);
   for (const g of groups) {
     const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO teaching_groups (unit_id, label, lecturer_id, lecture_hours, practical_hours, cf_hours)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO teaching_groups (unit_id, label, lecturer_id, lecture_hours, practical_hours, cf_hours, lecturer_note)
+       VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, ''))
        ON CONFLICT (unit_id, label) DO UPDATE SET lecturer_id = EXCLUDED.lecturer_id, lecture_hours = EXCLUDED.lecture_hours,
-         practical_hours = EXCLUDED.practical_hours, cf_hours = EXCLUDED.cf_hours
+         practical_hours = EXCLUDED.practical_hours, cf_hours = EXCLUDED.cf_hours,
+         lecturer_note = COALESCE($7, teaching_groups.lecturer_note)
        RETURNING id`,
-      [unitId, g.label, g.lecturerId, g.lectureHours, g.practicalHours, g.cfHours],
+      [unitId, g.label, g.lecturerId, g.lectureHours, g.practicalHours, g.cfHours, g.lecturerNote ?? null],
     );
     await setMembers(client, rows[0]!.id, g.members);
   }
@@ -543,6 +549,18 @@ export async function updateLecturer(client: PoolClient, lecturerId: string, v: 
 
 export async function deleteLecturers(client: PoolClient, lecturerIds: string[]): Promise<void> {
   await client.query(`DELETE FROM teaching_lecturers WHERE id = ANY($1::uuid[])`, [lecturerIds]);
+}
+
+/** Units an exam paper or a practical still refers to: removing them would take those with them. */
+export async function unitsInExams(unitIds: string[], client: Queryable = pool): Promise<Set<string>> {
+  if (unitIds.length === 0) return new Set();
+  const { rows } = await query<{ unit_id: string }>(
+    `SELECT unit_id FROM teaching_exam_paper_units WHERE unit_id = ANY($1::uuid[])
+     UNION SELECT unit_id FROM teaching_practicals WHERE unit_id = ANY($1::uuid[])`,
+    [unitIds],
+    client,
+  );
+  return new Set(rows.map((r) => r.unit_id));
 }
 
 /** What still names a lecturer, in any term: each blocks deleting them (ON DELETE RESTRICT). */

@@ -1,0 +1,469 @@
+import type { CourseMode } from './teaching.repository.js';
+import { documentBlocks, type DocumentBlock } from './exam-list.read.js';
+
+/**
+ * Reads a department's course allocation (the Word document each department
+ * sends for a semester, e.g. "JAN-APR 2027 DCOMP ALLOCATION") into its classes
+ * and unit rows. What it means for the timetable (courses, groups, merging) is
+ * allocation.plan.ts; nothing is decided here about what the system has.
+ *
+ *     BACHELOR OF SCIENCE IN COMPUTER SCIENCE                         a programme
+ *     YEAR 1 SEMESTER 2- (80 Students) - Samuel 0794238715            a class: year, semester, students
+ *     Course code | Course Title | L | P | CF | LECTURER | PHONE.NO   the columns
+ *     COSC 102 | Discrete Structures | 45 | 0 | 3.0 | Muriithi Njoroge (FT) | 0720694935
+ *
+ *     BACHELOR OF EDUCATION(ARTS): Y1S2 N= 4000 INTAKE: SEP 2025      a class with its programme
+ *     Group A1: ENGL/LITT(165), ECDE(30)                              its groups: combinations and students
+ *     COMMON UNITS                                                    units every group takes, per group:
+ *     EDFO 112 / Group A1 | Sociology of Education | 30 | 15 | 3.0 | Dr. Joyline Njeru (FT) | 0705470735
+ *     GEOGRAPHY OPTION                                                units of one subject's students:
+ *     GEOG 120 / Group A | Introduction to Human Geography | … | Joy Mworia (PT)
+ *
+ * A lecturer cell naming a department ("DECIA", "SOCIAL SCIENCES") is no
+ * lecturer: that department names one. Industrial attachment, teaching practice
+ * and "Co-ordination" rows aren't taught on campus and are left out.
+ */
+
+export interface DocLecturer {
+  title: string;
+  fullName: string;
+  employmentType: 'full_time' | 'part_time';
+  phone: string;
+  /** How one lecturer is recognised across rows and on the department's list: the name's letters. */
+  key: string;
+}
+
+export interface DocGroup {
+  /** "A1", "B", "Q2". */
+  label: string;
+  /** The subject combinations in it, as written: "ENGL/LITT", "ECDE". */
+  combos: string[];
+  /** The subjects those combinations take: ENGL, LITT, ECDE. */
+  subjects: string[];
+  students: number | null;
+}
+
+export interface DocCohort {
+  id: string;
+  heading: string;
+  programmeName: string;
+  /** Null when the heading names no year and semester: the department gives them on the review. */
+  year: number | null;
+  semester: number | null;
+  students: number | null;
+  mode: CourseMode;
+  /** Under "SERVICING FOR OTHER DEPARTMENTS": the department heading the class sits under. */
+  servicing: string | null;
+  /** The groups a heading defines ("Group A1: ENGL/LITT (165)"); none for a class taught whole. */
+  groups: DocGroup[];
+  /** "(GROUP A1)" in the heading: this class is taught with that group of another class. */
+  joinsGroup: string | null;
+}
+
+export interface DocRow {
+  line: number;
+  cohortId: string;
+  code: string;
+  title: string;
+  lecture: number | null;
+  practical: number | null;
+  cf: number | null;
+  lecturer: DocLecturer | null;
+  /** The lecturer cell when it names no person ("DECIA"), else ''. */
+  lecturerNote: string;
+  /** The group the row is for ("A1", "C"), or null for the whole class. */
+  group: string | null;
+  /** A group of the class named in brackets after the code ("ENGL 103A (A1)"): the students this group takes. */
+  groupOf: string | null;
+  /** Under COMMON UNITS (or before any section), or under a subject's OPTION heading. */
+  part: 'common' | 'option';
+  /** The option's subject ("GEO", "RELI"), when the row is under one. */
+  subject: string | null;
+}
+
+export interface AllocationDocument {
+  department: string;
+  cohorts: DocCohort[];
+  rows: DocRow[];
+  skipped: Array<{ line: number; code: string; title: string; why: string }>;
+}
+
+const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** A phone number (7+ digits, maybe split by spaces), which must never be read as a count. */
+const PHONES = /\+?\d[\d ]{6,}\d/g;
+
+// -- headings --------------------------------------------------------------------------------------
+
+const YEAR_SEMESTER = [
+  /\bY(?:EAR)?\s*([1-7])\s*[,.]?\s*S(?:EM(?:ESTER)?)?\s*([1-3])\b/i,
+  /\bYEAR\s*([1-7])\s*[,.\s-]*SEM(?:ESTER)?\s*([1-3])\b/i,
+  /\bL\s*([1-7])\s*B\s*([1-3])/i,
+];
+const PROGRAMME = /\b(BACHELORS?|DIPLOMA|CERTIFICATE|MASTERS?|PHD|DOCTOR(?:ATE)?|POST\s*GRADUATE|MED|MSC|BSC|BED|B\.?\s?A\.?|M\.?\s?A\.?)(?=[\s.(:,]|$)/i;
+const NOT_PROGRAMME = /\b(PROGRAMMES|ALLOCATION|SERVICING|DEPARTMENT\s+OF)\b/i;
+const GROUP_LINE = /^\W*GROUP\s+([A-Z]\d{0,2})\s*:\s*(.*)$/i;
+const JOINS_GROUP = /\(\s*GROUP\s+([A-Z]\d{0,2})\s*\)/i;
+const DEPARTMENT_HEADING = /^\W*(?:\d+\s*\.|[A-Z]\s*\)\s*\.?)?\s*DEPARTMENT\s+OF\b/i;
+
+function yearSemester(text: string): { year: number; semester: number; index: number } | null {
+  for (const re of YEAR_SEMESTER) {
+    const m = re.exec(text);
+    if (m) return { year: Number(m[1]), semester: Number(m[2]), index: m.index };
+  }
+  return null;
+}
+
+/** "(80 Students)", "N= 4000", "N=(5)", "C: (30)", "(50 GSS)", "17- STUDENTS"; null for "(XX STUDENTS)" or none. */
+export function studentsIn(text: string): number | null {
+  const t = text.replace(PHONES, ' ');
+  const patterns = [
+    /\bN\s*=\s*\(?\s*(\d{1,4})\b/i,
+    /(?<![\d/])(\d{1,4})\s*[-–]?\s*STUDENTS?\b/i,
+    /\bC\s*:\s*\(?\s*(\d{1,4})\s*\)?/i,
+    /\(\s*(\d{1,4})\s*(?:GSS|SSP)\s*\)/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(t);
+    if (m && Number(m[1]) > 0) return Number(m[1]);
+  }
+  return null;
+}
+
+function modeIn(text: string): CourseMode | null {
+  // "REGULAR/ODEL", "GSS/ODEL": regular and ODEL students together, taught as a regular class.
+  if (/(?:REGULAR|GSS|SSP)\s*\/\s*ODE?L/i.test(text)) return 'regular';
+  if (/\bODE?L\b/i.test(text)) return 'odel';
+  if (/\bEVENING\b/i.test(text)) return 'evening';
+  if (/\bWEEKEND\b/i.test(text)) return 'weekend';
+  if (/\bSCHOOL[\s-]*BASED\b/i.test(text)) return 'school_based';
+  if (/\bPART[\s-]*TIME\b/i.test(text)) return 'part_time';
+  return null;
+}
+
+/** 'BACHELOR OF EDUCATION(ARTS):' -> 'BACHELOR OF EDUCATION (ARTS)'; numbering, notes and counts dropped. */
+export function programmeNameOf(text: string): string {
+  let t = text
+    .replace(/^\W*(?:\d+\s*\.|[A-Z]\s*\)\s*\.?)\s*/, '')
+    .replace(/\s*[(–—-]*\s*\(?\s*(?:\d+|X+)?\s*STUDENTS?\s*\)?.*$/i, '')
+    .replace(/\b(?:N\s*=|INTAKE\b|CLASS\s+REP\b|C\s*:).*$/i, '')
+    .replace(/\b(?:JAN(?:UARY)?|MAY|SEPT?(?:EMBER)?|AUG(?:UST)?)\.?\s*\d{4}\b.*$/i, '')
+    .replace(/\b(?:REGULAR|ODE?L|GSS|SSP|EVENING CLASS)\b.*$/i, '')
+    .replace(/(\S)\(/g, '$1 (')
+    .replace(/\(\s*\)/g, '');
+  t = clean(t).replace(/[\s:,;(–—\-/]+$/, '');
+  return t.toUpperCase();
+}
+
+// -- subjects --------------------------------------------------------------------------------------
+
+/** The subjects of a combination ("GEO/HIST", "ENGL-LIT", "FRENCH/GEO") in one spelling. */
+const SUBJECT_SPELLING: Record<string, string> = {
+  GEO: 'GEO', GEOG: 'GEO', GEOGRAPHY: 'GEO',
+  HIST: 'HIST', HISTORY: 'HIST',
+  RELI: 'RELI', CRE: 'RELI', RELIGION: 'RELI',
+  IRE: 'IRE',
+  ENGL: 'ENGL', ENG: 'ENGL', ENGLISH: 'ENGL',
+  LITT: 'LITT', LIT: 'LITT', LITERATURE: 'LITT',
+  KISW: 'KISW', KISWAHILI: 'KISW',
+  PE: 'PE', PHED: 'PE',
+  BUST: 'BUST', BUS: 'BUST', BUSINESS: 'BUST',
+  HMSC: 'HMSC', HOSC: 'HMSC',
+  COMP: 'COMP', COMPUTER: 'COMP',
+  GERM: 'GERM', GERMAN: 'GERM', GERMANY: 'GERM',
+  FREN: 'FREN', FRENCH: 'FREN',
+  MUSC: 'MUSC', MUSIC: 'MUSC',
+  MATH: 'MATH', MATHS: 'MATH', MATHEMATICS: 'MATH',
+  ECDE: 'ECDE',
+  AGRI: 'AGRI',
+  PHYS: 'PHYS', CHEM: 'CHEM', BIO: 'BIO', BIOL: 'BIO',
+};
+
+/** A unit code's letters as a subject, when an option row's heading doesn't say ("PESP 131" is PE). */
+const CODE_SUBJECT: Record<string, string> = {
+  GEOG: 'GEO', HIST: 'HIST', RELI: 'RELI', ISLA: 'IRE', ENGL: 'ENGL', LITT: 'LITT', KISW: 'KISW', PESP: 'PE',
+  BCOM: 'BUST', HOSC: 'HMSC', BCHM: 'HMSC', COSC: 'COMP', GERM: 'GERM', FREN: 'FREN', MUSC: 'MUSC', MATH: 'MATH', STAT: 'MATH',
+};
+
+export function subjectsOf(combo: string): string[] {
+  return combo
+    .toUpperCase()
+    .split(/[/\-&]/)
+    .map((s) => s.replace(/[^A-Z]/g, ''))
+    .map((s) => SUBJECT_SPELLING[s] ?? '')
+    .filter(Boolean);
+}
+
+/** The subject an OPTION heading names: "GEOGRAPHY OPTION", "(PURE MATHEMATICS OPTION)", "HOMESCIENCE". */
+function optionSubject(text: string): string | null | undefined {
+  const t = text.toUpperCase();
+  if (/\bSPECIALI[SZ]ATION\b/.test(t)) return null;
+  const pairs: Array<[RegExp, string]> = [
+    [/MATH|STATISTICS/, 'MATH'], [/GEOGRAPHY/, 'GEO'], [/RELIGION/, 'RELI'], [/HISTORY/, 'HIST'], [/ENGLISH/, 'ENGL'],
+    [/LITERATURE/, 'LITT'], [/BUSINESS/, 'BUST'], [/HOME\s*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
+    [/GERMAN/, 'GERM'], [/PHYSICAL\s+EDUCATION/, 'PE'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/\bIRE\b/, 'IRE'],
+  ];
+  const isOption = /\bOPTION\b/.test(t) || /^\W*(HOME\s*SCIENCE|PHYSICAL EDUCATION AND SPORTS?|PURE MATHS)\W*$/.test(t);
+  if (!isOption) return undefined;
+  return pairs.find(([re]) => re.test(t))?.[1] ?? null;
+}
+
+// -- unit rows -------------------------------------------------------------------------------------
+
+const CODE = /^([A-Za-z]{2,5})\s*-?\s*(\d{2,5})(.*)$/;
+
+/** "EDFO 112 / Group A1" -> EDFO 112, group A1; "ENGL 103D(A2)" -> group D of A2; "HIST 131C" -> group C. */
+export function codeCell(cell: string): { code: string; group: string | null; groupOf: string | null } | null {
+  const m = CODE.exec(clean(cell));
+  if (!m) return null;
+  let rest = m[3]!;
+  let groupOf: string | null = null;
+  const hint = /\(\s*([A-Z]\d{0,2})\s*\)/i.exec(rest);
+  if (hint) {
+    groupOf = hint[1]!.toUpperCase();
+    rest = rest.replace(hint[0], ' ');
+  }
+  rest = rest.replace(/\b(?:GROUP|GRP|GR)\b\.?/gi, ' ').replace(/[/\\]/g, ' ').trim();
+  if (rest && !/^[\s\d]*[A-Z]\d{0,2}$/i.test(rest)) return null;
+  const g = /([A-Z]\d{0,2})$/i.exec(rest);
+  return { code: `${m[1]!.toUpperCase()} ${m[2]!}`, group: g ? g[1]!.toUpperCase() : null, groupOf };
+}
+
+const TITLES: Array<[RegExp, string]> = [
+  [/^(?:dr|doctor)\b\.?\s*/i, 'Dr.'], [/^prof(?:essor)?\b\.?\s*/i, 'Prof.'], [/^mrs\b\.?\s*/i, 'Mrs.'],
+  [/^mr\b\.?\s*/i, 'Mr.'], [/^(?:ms|miss|madam)\b\.?\s*/i, 'Ms.'], [/^(?:sister|sr)\b\.?\s*/i, 'Sister'], [/^rev\b\.?\s*/i, 'Rev.'],
+];
+
+/** A lecturer cell that names a department or an arrangement, not a person. */
+function namesNoPerson(raw: string): boolean {
+  return !/[a-z]/.test(raw) || /co-?ordination|\bsection\b|\bdepartment\b|\bdept\b|\bschool of\b/i.test(raw);
+}
+
+export const lecturerKey = (name: string): string => name.toLowerCase().replace(/[^a-z]/g, '');
+
+/** "Dr. Misheck Nkanga (PT)", "Dr. Joseph (PT) Kithinji", "Ms Gladys    Karimi Rwaimba (PT)". */
+export function lecturerOf(raw: string, phone: string): DocLecturer | null {
+  let text = clean(raw);
+  if (!text || namesNoPerson(text)) return null;
+  const pt = /\(\s*p\s*\/?\s*t\s*\)/i.test(text);
+  text = clean(text.replace(/\(\s*[fp]\s*\/?\s*t\s*\)/gi, ' '));
+  let title = '';
+  for (const [re, t] of TITLES) {
+    if (re.test(text)) {
+      title = t;
+      text = clean(text.replace(re, ''));
+      break;
+    }
+  }
+  const fullName = text.replace(/[.,;-]+$/, '');
+  if (!/[A-Za-z]{2}/.test(fullName)) return null;
+  return {
+    title,
+    fullName: fullName.slice(0, 255),
+    employmentType: pt ? 'part_time' : 'full_time',
+    phone: clean(phone).replace(/[^\d+ ]/g, '').slice(0, 40),
+    key: lecturerKey(fullName),
+  };
+}
+
+const number = (cell: string | undefined): number | null => {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*$/.exec(cell ?? '');
+  return m ? Number(m[1]) : null;
+};
+
+interface Columns { code: number; title: number; l: number; p: number; cf: number; lecturer: number; phone: number }
+const DEFAULT_COLUMNS: Columns = { code: 0, title: 1, l: 2, p: 3, cf: 4, lecturer: 5, phone: 6 };
+
+/** A heading row ("Course code | Course Title | L | P | CF | LECTURER | PHONE.NO") as column positions. */
+function columnsOf(cells: string[]): Columns | null {
+  const at = (re: RegExp) => cells.findIndex((c) => re.test(c.trim()));
+  const code = at(/^(course\s*|unit\s*)?code$/i);
+  const title = at(/title/i);
+  if (code < 0 || title < 0) return null;
+  const found = { l: at(/^(i\/)?l$/i), p: at(/^p(\/t)?$/i), cf: at(/^cf$/i), lecturer: at(/lecturer/i), phone: at(/phone|contact/i) };
+  return {
+    code, title,
+    l: found.l >= 0 ? found.l : title + 1,
+    p: found.p >= 0 ? found.p : title + 2,
+    cf: found.cf >= 0 ? found.cf : title + 3,
+    lecturer: found.lecturer >= 0 ? found.lecturer : title + 4,
+    phone: found.phone >= 0 ? found.phone : title + 5,
+  };
+}
+
+const NOT_TAUGHT = /industrial\s+attachment|teaching\s+practice|field\s+attachment/i;
+
+// -- the document ----------------------------------------------------------------------------------
+
+/** The one text of a heading row (other cells empty), or null for a row of several values. */
+function headingText(block: DocumentBlock): string | null {
+  if (block.kind === 'p') return block.text || null;
+  const filled = block.cells.filter((c) => c.trim());
+  if (filled.length === 0) return null;
+  if (filled.length === 1 || (filled.length === 2 && filled[1]!.trim().length <= 6)) return filled[0]!;
+  return null;
+}
+
+export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocument {
+  const doc: AllocationDocument = { department: '', cohorts: [], rows: [], skipped: [] };
+  let programme = '';
+  let servicing: string | null = null;
+  let inServicing = false;
+  let sectionMode: CourseMode = 'regular';
+  let cohort: DocCohort | null = null;
+  let part: DocRow['part'] = 'common';
+  let subject: string | null = null;
+  let columns: Columns = DEFAULT_COLUMNS;
+  let line = 0;
+
+  const startCohort = (text: string, ys: { year: number | null; semester: number | null; index: number }) => {
+    const before = text.slice(0, ys.index);
+    // The heading's own words before the year name the programme ("FILM AND THEATRE Y1S2"), unless
+    // it starts at the year ("YEAR 1 SEMESTER 2 – (80 Students)") under a programme heading.
+    const named = /[A-Za-z]{3}/.test(before.replace(/\bYEAR\b/i, '')) ? programmeNameOf(before) : '';
+    const join = JOINS_GROUP.exec(text);
+    cohort = {
+      id: `c${doc.cohorts.length + 1}`,
+      heading: text.slice(0, 300),
+      programmeName: named || programme,
+      year: ys.year,
+      semester: ys.semester,
+      students: studentsIn(text.slice(ys.index)) ?? studentsIn(text),
+      mode: modeIn(text) ?? sectionMode,
+      servicing: inServicing ? servicing : null,
+      groups: [],
+      joinsGroup: join ? join[1]!.toUpperCase() : null,
+    };
+    doc.cohorts.push(cohort);
+    part = 'common';
+    subject = null;
+  };
+
+  for (const block of blocks) {
+    const text = headingText(block);
+    if (block.kind === 'row') {
+      const cols = columnsOf(block.cells);
+      if (cols) {
+        columns = cols;
+        continue;
+      }
+    }
+    const codeAt = block.kind === 'row' ? codeCell(block.cells[columns.code] ?? '') : null;
+    if (block.kind === 'row' && codeAt && (block.cells[columns.title] ?? '').trim()) {
+      const cells = block.cells;
+      const title = clean(cells[columns.title] ?? '');
+      const lecturerCell = clean(cells[columns.lecturer] ?? '');
+      line++;
+      if (!cohort) {
+        doc.skipped.push({ line, code: codeAt.code, title, why: 'It is not under a class heading (year and semester).' });
+        continue;
+      }
+      if (NOT_TAUGHT.test(title) || /co-?ordination/i.test(lecturerCell)) {
+        doc.skipped.push({ line, code: codeAt.code, title, why: 'Not taught on campus (attachment, teaching practice or co-ordination).' });
+        continue;
+      }
+      const lecturer = lecturerOf(lecturerCell, cells[columns.phone] ?? '');
+      const prefix = codeAt.code.split(' ')[0]!;
+      doc.rows.push({
+        line,
+        cohortId: (cohort as DocCohort).id,
+        code: codeAt.code,
+        title: title.slice(0, 255),
+        lecture: number(cells[columns.l]),
+        practical: number(cells[columns.p]),
+        cf: number(cells[columns.cf]),
+        lecturer,
+        lecturerNote: lecturer ? '' : lecturerCell.slice(0, 80),
+        group: codeAt.group,
+        groupOf: codeAt.groupOf,
+        part,
+        subject: part === 'option' ? (subject ?? CODE_SUBJECT[prefix] ?? null) : null,
+      });
+      continue;
+    }
+    if (text === null) continue;
+    const t = clean(text);
+    if (/^\W*TOTALS?\b/i.test(t)) continue;
+
+    const group = GROUP_LINE.exec(t);
+    if (group && cohort) {
+      const body = group[2]!;
+      const combos = body
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(PHONES, ' ')
+        .split(/[,;]/)
+        .map((c) => clean(c.replace(/\b[A-Z][a-z]+\b/g, ' ').replace(/[-–]\s*$/, '')))
+        .filter((c) => /[A-Z]{2}/.test(c));
+      const counted = body.replace(PHONES, ' ');
+      const n = /\bN\s*=\s*(\d{1,4})/i.exec(counted) ?? /\(\s*(\d{1,4})\s*(?:-?\s*STUDENTS?)?\s*\)/i.exec(counted) ?? /(?:^|[\s,)])(\d{2,4})\s*$/.exec(counted);
+      (cohort as DocCohort).groups.push({
+        label: group[1]!.toUpperCase(),
+        combos,
+        subjects: [...new Set(combos.flatMap(subjectsOf))],
+        students: n && Number(n[1]) > 0 ? Number(n[1]) : null,
+      });
+      continue;
+    }
+
+    // "ELECTIVE COURSES B (ANY ONE) Y1S2", "Students to select any two": the class's own electives, kept as its units.
+    if (/\bELECTIVES?\b|\bSELECT\b|\bCHOOSE\b/i.test(t)) continue;
+    // A new part of the document ("POSTGRADUATE PROGRAMMES") ends an ODEL part unless it says ODEL itself.
+    if (/\bPROGRAMMES\b/i.test(t) && !yearSemester(t)) {
+      sectionMode = modeIn(t) ?? 'regular';
+      continue;
+    }
+    const ys = yearSemester(t);
+    if (ys && (PROGRAMME.test(t.slice(0, ys.index)) || /^\W*(YEAR|Y\d|L\d)/i.test(t) || programme)) {
+      startCohort(t, ys);
+      continue;
+    }
+    // A programme heading with a number of students but no year ("(MASTER OF ARTS IN RELIGION) 7 STUDENTS") is a class too.
+    if (!ys && PROGRAMME.test(t) && !NOT_PROGRAMME.test(t) && studentsIn(t) !== null && t.length <= 200) {
+      const plain = t.replace(/^\(\s*/, '').replace(/\)\s*(?=\d)/, ' ');
+      const cut = /\(?\s*\d{1,4}\s*[-–]?\s*STUDENTS?\b|\bN\s*=/i.exec(plain)?.index ?? plain.length;
+      startCohort(plain, { year: null, semester: null, index: cut });
+      continue;
+    }
+    if (/SERVICING/i.test(t)) {
+      inServicing = true;
+      servicing = null;
+      continue;
+    }
+    if (DEPARTMENT_HEADING.test(t) && !ys) {
+      if (inServicing) {
+        servicing = clean(t.replace(/^\W*(?:\d+\s*\.|[A-Z]\s*\)\s*\.?)\s*/, '')).slice(0, 120);
+        sectionMode = modeIn(t) ?? 'regular';
+      }
+      else if (!doc.department) doc.department = t.slice(0, 120);
+      continue;
+    }
+    const mode = modeIn(t);
+    if (/ALLOCATION/i.test(t) && /\((REGULAR|ODE?L)\)/i.test(t)) {
+      sectionMode = mode ?? 'regular';
+      continue;
+    }
+    if (inServicing && mode && t.length < 40 && !PROGRAMME.test(t)) {
+      sectionMode = mode;
+      continue;
+    }
+    if (/^\W*(COMMON|CORE)\s+UNITS?\W*$/i.test(t)) {
+      part = 'common';
+      subject = null;
+      continue;
+    }
+    const option = optionSubject(t);
+    if (option !== undefined) {
+      part = 'option';
+      subject = option;
+      continue;
+    }
+    if (PROGRAMME.test(t) && !NOT_PROGRAMME.test(t) && t.length <= 160) {
+      programme = programmeNameOf(t);
+      cohort = null;
+    }
+  }
+  return doc;
+}
+
+export async function readAllocation(file: Buffer): Promise<AllocationDocument> {
+  return readAllocationBlocks(await documentBlocks(file));
+}

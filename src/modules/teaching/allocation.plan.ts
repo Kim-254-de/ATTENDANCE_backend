@@ -1,0 +1,394 @@
+import type { CourseMode, RoomType } from './teaching.repository.js';
+import { compact } from './teaching.repository.js';
+import { lecturerKey, type AllocationDocument, type DocCohort, type DocRow } from './allocation.read.js';
+
+/**
+ * What an allocation document means for the department's teaching list: its
+ * courses (class rows), lecturers, and units with their groups. Pure: the
+ * review shows it, the department corrects it, and saving writes it.
+ *
+ * The rules, as the Directorate gave them:
+ *  - a class heading is a course, with the students it gives; a class whose
+ *    heading defines groups ("Group A1: ENGL/LITT (165)") is one course per
+ *    group, so each group's units are a class of their own;
+ *  - a unit row for a group ("EDFO 112 / Group A1") is that group's class;
+ *  - an option's rows ("GEOGRAPHY OPTION", GEOG 120 Group A-G) are taken by
+ *    the groups whose combinations have the subject, its students split
+ *    evenly over the option's groups (the department may type the numbers);
+ *  - the same unit with the same lecturer under several classes is one class
+ *    of all of them, at one time, in a room for all of them;
+ *  - a class heading saying "(GROUP A1)" is taught with group A1;
+ *  - a lecturer cell naming a department leaves the class without a lecturer.
+ */
+
+export interface Programme {
+  code: string;
+  name: string;
+}
+
+export interface PlanCourse {
+  key: string;
+  cohortId: string;
+  heading: string;
+  programmeName: string;
+  /** SMARTTT's programme code when the name matched one, else the name as written. */
+  programme: string;
+  programmeMatched: boolean;
+  year: number | null;
+  semester: number | null;
+  subClass: string;
+  students: number | null;
+  /** Where the number came from: the document, an even share of the class's number, or nowhere. */
+  studentsFrom: 'document' | 'shared' | 'missing';
+  mode: CourseMode;
+  servicing: string | null;
+}
+
+export interface PlanLecturer {
+  key: string;
+  title: string;
+  fullName: string;
+  employmentType: 'full_time' | 'part_time';
+  phone: string;
+  /** The lecturer already on the department's list with this name. */
+  existingId: string | null;
+}
+
+export interface PlanMember {
+  courseKey: string;
+  /** Null: the whole course. */
+  students: number | null;
+}
+
+export interface PlanGroup {
+  label: string;
+  lecturerKey: string | null;
+  /** What the lecturer cell said when it named no person ("DECIA"). */
+  lecturerNote: string;
+  lectureHours: number | null;
+  practicalHours: number | null;
+  cfHours: number | null;
+  members: PlanMember[];
+  lines: number[];
+  /** Taught to more than one class of the document at once (same unit, same lecturer). */
+  merged: boolean;
+  /** An option group whose numbers are an even share: the department may type its own. */
+  shared: boolean;
+}
+
+export interface PlanUnit {
+  code: string;
+  title: string;
+  weeklyHours: number;
+  classLength: number;
+  roomType: RoomType;
+  groups: PlanGroup[];
+}
+
+export interface PlanWarning {
+  line: number | null;
+  /** 'needs_students' and 'needs_year' must be put right before saving. */
+  code: 'needs_students' | 'needs_year' | 'no_programme_match' | 'two_titles' | 'no_option_groups' | 'listed_twice';
+  message: string;
+}
+
+export interface AllocationPlan {
+  department: string;
+  courses: PlanCourse[];
+  lecturers: PlanLecturer[];
+  units: PlanUnit[];
+  skipped: AllocationDocument['skipped'];
+  warnings: PlanWarning[];
+}
+
+const DEGREE_WORDS = /\b(BACHELORS?|OF|SCIENCE|IN|BSC|B\s*SC|AND|THE|ARTS?|B\s*A|BA)\b/g;
+/** 'BACHELOR OF SCIENCE IN NURSING', 'BSc Nursing' -> 'NURSING': how a class is matched to a programme. */
+export const programmeKey = (name: string): string => compact(name.toUpperCase().replace(/[.&]/g, ' ').replace(DEGREE_WORDS, ' '));
+
+function matchProgramme(name: string, programmes: Programme[]): string | null {
+  const key = programmeKey(name);
+  if (!key) return null;
+  const byName = programmes.filter((p) => programmeKey(p.name) === key);
+  const codes = [...new Set(byName.map((p) => p.code))];
+  if (codes.length === 1) return codes[0]!;
+  const byCode = programmes.filter((p) => compact(p.code) === compact(name));
+  return byCode.length === 1 ? byCode[0]!.code : null;
+}
+
+/** Hours a week from the credit factor (CF 3.0 is 3 hours), else from L and P over 15 weeks. */
+export function weeklyHoursOf(rows: Array<Pick<DocRow, 'lecture' | 'practical' | 'cf'>>): number {
+  const each = rows.map((r) => {
+    if (r.cf && r.cf >= 1 && r.cf <= 6) return Math.round(r.cf);
+    if (r.lecture !== null || r.practical !== null) return Math.round(((r.lecture ?? 0) + (r.practical ?? 0) / 2) / 15);
+    return 0;
+  }).filter((h) => h >= 1 && h <= 20);
+  if (each.length === 0) return 3;
+  const counts = new Map<number, number>();
+  for (const h of each) counts.set(h, (counts.get(h) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]![0];
+}
+
+/** One sitting for up to 3 hours; 4 hours as two of 2; 5-6 in 3-hour classes. */
+export const classLengthOf = (weekly: number): number => (weekly <= 3 ? weekly : weekly === 4 ? 2 : 3);
+
+const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).filter((w) => w.length > 2 && w !== 'and' && w !== 'the'));
+/** "System analysis and design" and "Systems Analysis and Design" are one title; "Computer Graphics" and "E-Commerce" aren't. */
+function sameTitle(a: string, b: string): boolean {
+  const x = words(a);
+  const y = words(b);
+  const both = [...x].filter((w) => y.has(w)).length;
+  return both / Math.max(1, Math.min(x.size, y.size)) >= 0.6;
+}
+
+interface Candidate {
+  unit: string;
+  cohortId: string;
+  label: string;
+  lecturerKey: string | null;
+  lecturerNote: string;
+  lectureHours: number | null;
+  practicalHours: number | null;
+  cfHours: number | null;
+  members: PlanMember[];
+  lines: number[];
+  cohorts: Set<string>;
+  shared: boolean;
+}
+
+export function planAllocation(doc: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
+  const warnings: PlanWarning[] = [];
+  const cohorts = new Map(doc.cohorts.map((c) => [c.id, c]));
+
+  // -- courses: one per class, or one per group of a class that defines groups --
+  const courses: PlanCourse[] = [];
+  const byKey = new Map<string, PlanCourse>();
+  const courseKeysOf = new Map<string, string[]>();
+  const groupCourse = new Map<string, Map<string, string>>();
+  const sameRegular = (c: DocCohort, programme: string) =>
+    doc.cohorts.some((o) => o !== c && o.mode !== c.mode && o.year === c.year && o.semester === c.semester && (matchProgramme(o.programmeName, programmes) ?? o.programmeName) === programme);
+
+  const addCourse = (c: DocCohort, subClass: string, students: number | null, from: PlanCourse['studentsFrom']): string => {
+    const matched = matchProgramme(c.programmeName, programmes);
+    const programme = (matched ?? c.programmeName).slice(0, 64);
+    const key = `${compact(programme)}|${c.year ?? '?'}|${c.semester ?? '?'}|${subClass}|${c.year === null ? c.id : ''}`;
+    const known = byKey.get(key);
+    if (known) {
+      if (students !== null && (known.students === null || students > known.students)) {
+        known.students = students;
+        known.studentsFrom = from;
+      }
+      return key;
+    }
+    const course: PlanCourse = {
+      key, cohortId: c.id, heading: c.heading, programmeName: c.programmeName, programme, programmeMatched: matched !== null,
+      year: c.year, semester: c.semester, subClass, students, studentsFrom: students === null ? 'missing' : from, mode: c.mode, servicing: c.servicing,
+    };
+    byKey.set(key, course);
+    courses.push(course);
+    return key;
+  };
+
+  for (const c of doc.cohorts) {
+    const programme = (matchProgramme(c.programmeName, programmes) ?? c.programmeName).slice(0, 64);
+    if (c.groups.length === 0) {
+      // An ODEL class beside a regular one of the same programme, year and semester is a class of its own.
+      const sub = c.mode === 'odel' && sameRegular(c, programme) ? 'ODEL' : '';
+      courseKeysOf.set(c.id, [addCourse(c, sub, c.students, 'document')]);
+      continue;
+    }
+    const known = c.groups.reduce((n, g) => n + (g.students ?? 0), 0);
+    const unknown = c.groups.filter((g) => g.students === null).length;
+    const share = c.students !== null && unknown > 0 && c.students > known ? Math.max(1, Math.floor((c.students - known) / unknown)) : null;
+    const map = new Map<string, string>();
+    for (const g of c.groups) {
+      map.set(g.label, addCourse(c, g.label, g.students ?? share, g.students !== null ? 'document' : 'shared'));
+    }
+    groupCourse.set(c.id, map);
+    courseKeysOf.set(c.id, [...map.values()]);
+  }
+  for (const course of courses) {
+    if (course.students === null) {
+      warnings.push({ line: null, code: 'needs_students', message: `Give the number of students in ${course.programme} ${course.year ? `Y${course.year}S${course.semester}` : ''}${course.subClass ? ` (${course.subClass})` : ''}: the document doesn't say.` });
+    }
+    if (course.year === null || course.semester === null) {
+      warnings.push({ line: null, code: 'needs_year', message: `Give the year and semester of ${course.programme}: its heading doesn't say ("${course.heading.slice(0, 80)}").` });
+    }
+    if (!course.programmeMatched) {
+      warnings.push({ line: null, code: 'no_programme_match', message: `${course.programmeName} isn't a programme the timetable system knows by that name: choose it, or keep the name.` });
+    }
+  }
+  const studentsOf = (key: string) => byKey.get(key)?.students ?? null;
+
+  // -- lecturers --
+  const lecturers = new Map<string, PlanLecturer>();
+  const own = new Map(ownLecturers.map((l) => [lecturerKey(l.fullName), l.id]));
+  for (const r of doc.rows) {
+    if (!r.lecturer) continue;
+    const known = lecturers.get(r.lecturer.key);
+    if (known) {
+      if (!known.title && r.lecturer.title) known.title = r.lecturer.title;
+      if (!known.phone && r.lecturer.phone) known.phone = r.lecturer.phone;
+      if (r.lecturer.employmentType === 'part_time') known.employmentType = 'part_time';
+      continue;
+    }
+    lecturers.set(r.lecturer.key, {
+      key: r.lecturer.key, title: r.lecturer.title, fullName: r.lecturer.fullName, employmentType: r.lecturer.employmentType,
+      phone: r.lecturer.phone, existingId: own.get(r.lecturer.key) ?? null,
+    });
+  }
+
+  // -- each row as a class of its unit --
+  const rowsByUnitCohort = new Map<string, DocRow[]>();
+  for (const r of doc.rows) {
+    const k = `${compact(r.code)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`;
+    rowsByUnitCohort.set(k, [...(rowsByUnitCohort.get(k) ?? []), r]);
+  }
+  const candidates: Candidate[] = [];
+  const optionsWarned = new Set<string>();
+  for (const r of doc.rows) {
+    const c = cohorts.get(r.cohortId)!;
+    const subs = groupCourse.get(c.id);
+    const whole = (keys: string[]) => keys.map((courseKey) => ({ courseKey, students: null }));
+    const siblings = rowsByUnitCohort.get(`${compact(r.code)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`)!;
+    const partLabels = [...new Set(siblings.map((s) => s.group ?? ''))];
+    const groupsInPart = partLabels.length;
+    const place = partLabels.indexOf(r.group ?? '');
+    // An even share that adds up: 129 over 7 groups is 19, 19, 19, 18, 18, 18, 18.
+    const split = (keys: string[]) => keys.map((courseKey) => {
+      const n = studentsOf(courseKey);
+      if (n === null || groupsInPart <= 1) return { courseKey, students: null };
+      const share = Math.floor(n / groupsInPart) + (place < n % groupsInPart ? 1 : 0);
+      return { courseKey, students: Math.max(1, share) };
+    });
+    let members: PlanMember[];
+    let shared = false;
+    // "Group U" for the heading's "Group U1": the one group whose name starts with it.
+    const ownGroup = (label: string | null): string | null => {
+      if (!label || !subs) return null;
+      const exact = subs.get(label);
+      if (exact) return exact;
+      const starts = [...subs.keys()].filter((l) => l.startsWith(label));
+      return starts.length === 1 ? subs.get(starts[0]!)! : null;
+    };
+    if (r.groupOf && ownGroup(r.groupOf)) {
+      members = whole([ownGroup(r.groupOf)!]);
+    } else if (r.part === 'option' && r.subject && subs) {
+      const takes = c.groups.filter((g) => g.subjects.includes(r.subject!));
+      const takesNamed = (label: string | null) =>
+        label ? (takes.find((g) => g.label === label) ?? (takes.filter((g) => g.label.startsWith(label)).length === 1 ? takes.find((g) => g.label.startsWith(label)) : undefined)) : undefined;
+      // An option's letters (GEOG 120 Group A-G) are its own groups, unless every one of them is a
+      // group of the class that takes the subject ("MATH 121 / Group P1", "/ Group P2").
+      const allNamed = siblings.every((s) => takesNamed(s.group));
+      const named = allNamed ? takesNamed(r.group) : undefined;
+      if (named) {
+        members = whole([subs.get(named.label)!]);
+      } else {
+        const targets = (takes.length ? takes.map((g) => subs.get(g.label)!) : [...subs.values()]);
+        if (!takes.length && !optionsWarned.has(`${c.id}|${r.subject}`)) {
+          optionsWarned.add(`${c.id}|${r.subject}`);
+          warnings.push({ line: r.line, code: 'no_option_groups', message: `No group of ${c.programmeName} Y${c.year}S${c.semester} lists ${r.subject}: ${r.code} is given to every group. Check its classes.` });
+        }
+        members = split(targets);
+        shared = groupsInPart > 1;
+      }
+    } else if (ownGroup(r.group)) {
+      members = whole([ownGroup(r.group)!]);
+    } else if (r.group) {
+      members = split(courseKeysOf.get(c.id)!);
+      shared = groupsInPart > 1;
+    } else if (subs) {
+      // A class with groups, and the unit also listed for some of them ("EDCI 322 Group A" ... "Group L",
+      // then "EDCI 322"): the row without a group is for the groups not listed.
+      const listedFor = new Set(
+        doc.rows
+          .filter((o) => o !== r && o.cohortId === r.cohortId && compact(o.code) === compact(r.code))
+          .map((o) => ownGroup(o.groupOf) ?? ownGroup(o.group))
+          .filter((k): k is string => k !== null),
+      );
+      const rest = [...subs.values()].filter((k) => !listedFor.has(k));
+      members = whole(rest.length ? rest : [...subs.values()]);
+    } else {
+      members = whole(courseKeysOf.get(c.id)!);
+    }
+    candidates.push({
+      unit: compact(r.code), cohortId: c.id, label: r.group ?? '', lecturerKey: r.lecturer?.key ?? null, lecturerNote: r.lecturerNote,
+      lectureHours: r.lecture, practicalHours: r.practical, cfHours: r.cf, members, lines: [r.line], cohorts: new Set([c.id]), shared,
+    });
+  }
+
+  // -- merging --
+  const mergeInto = (into: Candidate, from: Candidate) => {
+    for (const m of from.members) if (!into.members.some((x) => x.courseKey === m.courseKey)) into.members.push(m);
+    into.lines.push(...from.lines);
+    for (const id of from.cohorts) into.cohorts.add(id);
+    into.lecturerKey ??= from.lecturerKey;
+    into.shared ||= from.shared;
+  };
+  const kept: Candidate[] = [];
+  for (const cand of candidates) {
+    // The same row twice under one class.
+    const twice = kept.find((k) => k.unit === cand.unit && k.cohorts.has(cand.cohortId) && k.label === cand.label && k.cohorts.size === 1
+      && k.members.length === cand.members.length && k.members.every((m, i) => m.courseKey === cand.members[i]!.courseKey));
+    if (twice) {
+      if (twice.lecturerKey !== cand.lecturerKey) warnings.push({ line: cand.lines[0]!, code: 'listed_twice', message: `${cand.unit} is listed twice for the same class with different lecturers (lines ${twice.lines[0]} and ${cand.lines[0]}); the first is kept.` });
+      continue;
+    }
+    // "(GROUP A1)": taught with that group of another class.
+    const joins = cohorts.get(cand.cohortId)!.joinsGroup;
+    if (joins && cand.label === '') {
+      const host = kept.find((k) => k.unit === cand.unit && k.label === joins && !k.cohorts.has(cand.cohortId));
+      if (host) {
+        mergeInto(host, cand);
+        continue;
+      }
+    }
+    // The same unit and the same lecturer under another class: one class of them all.
+    if (cand.label === '' && cand.lecturerKey) {
+      const same = kept.find((k) => k.unit === cand.unit && k.label === '' && k.lecturerKey === cand.lecturerKey && !k.cohorts.has(cand.cohortId));
+      if (same) {
+        mergeInto(same, cand);
+        continue;
+      }
+    }
+    kept.push({ ...cand, members: [...cand.members], lines: [...cand.lines], cohorts: new Set(cand.cohorts) });
+  }
+
+  // -- units, their groups named --
+  const units: PlanUnit[] = [];
+  const titles = new Map<string, Set<string>>();
+  for (const r of doc.rows) titles.set(compact(r.code), (titles.get(compact(r.code)) ?? new Set()).add(r.title));
+  const order = [...new Set(doc.rows.map((r) => compact(r.code)))];
+  for (const unitKey of order) {
+    const rows = doc.rows.filter((r) => compact(r.code) === unitKey);
+    const groups = kept.filter((k) => k.unit === unitKey);
+    const used = new Set(groups.map((g) => g.label).filter(Boolean));
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    const seen = new Map<string, number>();
+    const named = groups.map((g) => {
+      let label = g.label;
+      if (groups.length > 1 && label === '') {
+        // A class for one group of a class is named after it ("M"); others take the next free letter.
+        const only = g.members.length === 1 ? byKey.get(g.members[0]!.courseKey)?.subClass : '';
+        label = only && only !== 'ODEL' && !used.has(only) ? only : (letters.find((l) => !used.has(l)) ?? `X${used.size + 1}`);
+        used.add(label);
+      } else if (label) {
+        const n = (seen.get(label) ?? 0) + 1;
+        seen.set(label, n);
+        if (n > 1) label = `${label}-${n}`;
+      }
+      return {
+        label, lecturerKey: g.lecturerKey, lecturerNote: g.lecturerNote, lectureHours: g.lectureHours, practicalHours: g.practicalHours,
+        cfHours: g.cfHours, members: g.members, lines: g.lines, merged: g.cohorts.size > 1, shared: g.shared,
+      } satisfies PlanGroup;
+    });
+    const weekly = weeklyHoursOf(rows);
+    const t = [...titles.get(unitKey)!];
+    const other = t.find((x) => !sameTitle(x, t[0]!));
+    if (other) {
+      warnings.push({ line: rows[0]!.line, code: 'two_titles', message: `${rows[0]!.code} is listed as "${t[0]}" and "${other}": check the code of one of them.` });
+    }
+    units.push({ code: rows[0]!.code, title: rows[0]!.title, weeklyHours: weekly, classLength: classLengthOf(weekly), roomType: 'lecture_hall', groups: named });
+  }
+
+  return { department: doc.department, courses, lecturers: [...lecturers.values()], units, skipped: doc.skipped, warnings };
+}
