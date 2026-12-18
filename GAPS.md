@@ -286,3 +286,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** when a document uses one code for units with different titles (DIIT 0275 "Desktop Applications Development" and "Computerized Accounting"), the review gives two `units` with the same `code` and a new `variant` ('' for the first, a short form of the title for another); send `variant` back with each unit on `POST /allocation`. They are saved as two units (the second's code key is `CODE~TITLE`), timetabled separately by the Generator; every other rule applies to each. The `two_titles` warning now says they're kept separate (it no longer asks to check the code). User's decision.
 - **Why it matters:** the review lists both, marked "same code as another unit: kept separate"; React keys must include the variant.
 - **Done when:** both DIIT 0275 units save and show on the Units tab with their own titles.
+
+### F-19 · Medium · Remove the allocation (the department's teaching list for the term)
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/remove-allocation)
+- **What changed:** `DELETE /departments/teaching/allocation?term=<id>[&lecturers=1]` -> `{ units, kept: [code], courses, lecturers }`: removes the department's units (with their groups) for the term, and its classes no unit takes any more; with `lecturers=1` also the lecturers on its list who no longer teach, set a paper or invigilate (in any term). Units an exam paper or practical uses stay (`kept`). 409 TEACHING_PUBLISHED while the list is published.
+- **Why it matters:** a "Remove allocation" button on the Teaching page, next to "Upload allocation document", with a confirm.
+- **Done when:** nothing further.

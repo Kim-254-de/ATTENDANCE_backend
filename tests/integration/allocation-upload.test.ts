@@ -333,4 +333,34 @@ describe('a department uploads its allocation document', () => {
     bad.units[0]!.groups[0]!.members = [{ courseKey: 'nope', students: null }];
     expect((await cs.post('/allocation', bad)).status).toBe(400);
   });
+
+  it('removes the allocation: units, groups and classes, and lecturers who no longer teach anything', async () => {
+    const r = body<Review>(await cs.post('/allocation/read', { file: await computing(true) })).data;
+    expect((await cs.post('/allocation', saveBody(r))).status).toBe(200);
+    // An exam paper still uses COSC 120: it stays.
+    const { rows: [u] } = await pool.query<{ id: string; department_id: string }>(
+      `SELECT u.id, u.department_id FROM teaching_units u JOIN departments d ON d.id = u.department_id WHERE d.code = 'DCOMP' AND u.code_key = 'COSC120'`,
+    );
+    const { rows: [paper] } = await pool.query<{ id: string }>(
+      `INSERT INTO teaching_exam_papers (generator_term_id, department_id, title) VALUES ($1, $2, 'Programming') RETURNING id`,
+      [TERM, u!.department_id],
+    );
+    await pool.query(`INSERT INTO teaching_exam_paper_units (paper_id, unit_id) VALUES ($1, $2)`, [paper!.id, u!.id]);
+
+    expect((await cs.post('/publish')).status).toBe(200);
+    const locked = await cs.delete('/allocation');
+    expect(locked.status).toBe(409);
+    expect(body(locked).error!.code).toBe('TEACHING_PUBLISHED');
+    expect((await cs.post('/reopen')).status).toBe(200);
+
+    const res = await cs.delete('/allocation?lecturers=1');
+    expect(res.status).toBe(200);
+    expect(body(res).data).toMatchObject({ units: 2, kept: ['COSC 120'] });
+    const b = body<BoardBody>(await cs.get('')).data;
+    expect(b.units.map((x) => x.code)).toEqual(['COSC 120']);
+    // Amos teaches COSC 120, which stays; the others no longer teach anything here.
+    expect(b.lecturers.map((l) => l.fullName)).toEqual(['Amos Test']);
+    expect(b.courses.map((c) => c.label)).toEqual(['BACHELOR OF SCIENCE IN COMPUTER SCIENCE Y1S2']);
+    await pool.query(`DELETE FROM teaching_exam_papers WHERE id = $1`, [paper!.id]);
+  });
 });

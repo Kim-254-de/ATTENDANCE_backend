@@ -153,6 +153,12 @@ export async function saveAllocation(req: Request, res: Response): Promise<void>
   sendSuccess(res, await allocation.save(await ctx(req), req.body as AllocationSaveBody));
 }
 
+/** DELETE /departments/teaching/allocation[?lecturers=1]: the department's teaching list for the term removed (units, groups, classes). */
+export async function removeAllocation(req: Request, res: Response): Promise<void> {
+  const lecturers = ['1', 'true', 'yes'].includes(String(req.query['lecturers'] ?? '').toLowerCase());
+  sendSuccess(res, await allocation.removeAllocation(await ctx(req), { lecturers }));
+}
+
 export async function readExamList(req: Request, res: Response): Promise<void> {
   const file = Buffer.from((req.body as ExamListFileInput).file, 'base64');
   sendSuccess(res, await examList.review(await ctx(req), file));

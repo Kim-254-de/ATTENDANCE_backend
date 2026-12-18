@@ -237,3 +237,53 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
   return result;
 }
 
+
+export interface AllocationRemoved {
+  units: number;
+  /** Units kept for their exam papers or practicals. */
+  kept: string[];
+  courses: number;
+  lecturers: number;
+}
+
+/**
+ * "Remove allocation": the department's teaching list for the term taken off, as before any
+ * upload: its units and their groups, and its classes no unit takes any more (another
+ * department's unit may still take one). With `lecturers`, also the lecturers on its list who
+ * no longer teach, set a paper or invigilate in any term. Units an exam paper or a practical
+ * still uses stay. Refused while the list is published (reopen it first).
+ */
+export async function removeAllocation(ctx: Ctx, options: { lecturers: boolean }): Promise<AllocationRemoved> {
+  const result = await writeTeaching(ctx, async (client: PoolClient): Promise<AllocationRemoved> => {
+    let data = await repo.loadTerm(ctx.term.id, [], client);
+    const own = data.units.filter((u) => u.departmentId === ctx.department.id);
+    const inExams = await repo.unitsInExams(own.map((u) => u.id), client);
+    const out: AllocationRemoved = { units: 0, kept: [], courses: 0, lecturers: 0 };
+    for (const u of own) {
+      if (inExams.has(u.id)) {
+        out.kept.push(u.code);
+        continue;
+      }
+      await repo.deleteUnit(client, u.id);
+      out.units++;
+    }
+    data = await repo.loadTerm(ctx.term.id, [], client);
+    const used = new Set(data.units.flatMap((u) => [...u.courseIds, ...u.groups.flatMap((g) => g.members.map((m) => m.courseId))]));
+    for (const c of data.courses) {
+      if (c.departmentId === ctx.department.id && !used.has(c.id)) {
+        await repo.deleteCourse(client, c.id);
+        out.courses++;
+      }
+    }
+    if (options.lecturers) {
+      const list = await repo.listLecturers(ctx.department.id, client);
+      const inUse = await repo.lecturerUses(list.map((l) => l.id), client);
+      const free = list.filter((l) => !inUse.has(l.id)).map((l) => l.id);
+      if (free.length) await repo.deleteLecturers(client, free);
+      out.lecturers = free.length;
+    }
+    return out;
+  });
+  await audit(ctx, AuditAction.TEACHING_CHANGED, { what: 'allocation.remove', ...result });
+  return result;
+}
