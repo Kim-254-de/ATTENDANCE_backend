@@ -221,3 +221,34 @@ describe('an Education allocation', () => {
     expect(plan.lecturers.find((l) => l.key === 'josephresearcher')).toMatchObject({ title: 'Dr.', employmentType: 'part_time' });
   });
 });
+
+describe('one code for two units', () => {
+  const doc = readAllocationBlocks([
+    p('DEPARTMENT OF COMPUTER SCIENCE'),
+    p('DIPLOMA IN INFORMATION TECHNOLOGY'),
+    row('YEAR 2 SEMESTER 1 – (3 Students)'),
+    HEAD,
+    row('DIIT 0275', 'Desktop Applications Development', '30', '30', '3.0', 'Pat Coder (FT)', '0700000040'),
+    row('YEAR 2 SEMESTER 2 (5 Students)'),
+    HEAD,
+    // The same code for another unit, by the same lecturer: still two units, two classes.
+    row('DIIT 0275', 'Computerized Accounting', '30', '30', '3.0', 'Pat Coder (FT)', '0700000040'),
+    row('BACHELOR OF COMMERCE Y1S2 (75 STUDENTS)'),
+    HEAD,
+    row('DIIT 0275', 'Desktop Applications  Development', '30', '30', '3.0', 'Pat Coder (FT)', '0700000040'),
+  ]);
+  const plan = planAllocation(doc, [], []);
+
+  it('keeps each title a unit of its own, timetabled apart, with every rule applying to each', () => {
+    expect(plan.units.map((u) => [u.code, u.variant, u.title, u.groups.length])).toEqual([
+      ['DIIT 0275', '', 'Desktop Applications Development', 1],
+      ['DIIT 0275', 'COMPUTERIZEDACCOUNTING', 'Computerized Accounting', 1],
+    ]);
+    // The same unit and lecturer under two classes is still one class of both.
+    expect(groupsOf(plan, 'DIIT 0275')[0]!.members).toEqual(['DIPLOMA IN INFORMATION TECHNOLOGY Y2S1', 'BACHELOR OF COMMERCE Y1S2']);
+    expect(plan.warnings.find((w) => w.code === 'two_titles')!.message).toBe(
+      'DIIT 0275 is used for 2 units ("Desktop Applications Development" and "Computerized Accounting"): they\'re kept as separate units and timetabled separately. Correct the code later if it\'s a typo.',
+    );
+  });
+});
+

@@ -589,6 +589,12 @@ export async function deleteCourse(ctx: Ctx, courseId: string): Promise<void> {
 
 export interface UnitInput {
   code?: string;
+  /**
+   * Tells apart two units a department lists under one code ("DIIT 0275" for Desktop Applications
+   * Development and for Computerized Accounting): '' for the first, a short form of the title for
+   * another. Absent keeps the unit's own.
+   */
+  variant?: string;
   title?: string;
   weeklyHours?: number;
   classLength?: number;
@@ -620,7 +626,8 @@ function unitValues(data: TermData, ctx: Ctx, current: UnitRow | null, input: Un
   if (!weeklyHours || !classLength) throw invalid("Give the unit's hours per week and class length.");
   if (!(roomType in ROOM_TYPES)) throw invalid('Room type must be Lecture hall, Lab or Seminar room.');
   if (classLength > weeklyHours) throw invalid("A class can't be longer than the unit's hours per week.");
-  const codeKey = compact(code);
+  const variant = input.variant !== undefined ? compact(input.variant).slice(0, 24) : (current?.codeKey.split('~')[1] ?? '');
+  const codeKey = variant ? `${compact(code)}~${variant}` : compact(code);
   // Another department may list the same unit for its own students: the Generator puts groups
   // of one unit with the same lecturer in one class.
   const clash = data.units.find((u) => u.codeKey === codeKey && u.id !== current?.id && u.departmentId === ctx.department.id);

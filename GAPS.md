@@ -280,3 +280,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** `POST /departments/teaching/allocation` takes `students: 0` for a class the document gives no number for (migration 046: a course's students may be 0, meaning "not given yet"; `PATCH /courses/:id` accepts 0 too). Such a class is a new blocking problem `no_students` ("Give the number of students in … on the Courses tab.") until it has a number. The review fills a heading with no year as year 1 of the term's semester with `yearGuessed: true`. `needs_students` now reads as "add it now or later, before publishing".
 - **Why it matters:** the review's Save is always enabled (user's decision); the Courses tab shows 0 for a class still to be numbered.
 - **Done when:** both January-April 2027 documents save straight after upload.
+
+### F-18 · Medium · One code can be two units in an allocation document
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/same-code-two-units)
+- **What changed:** when a document uses one code for units with different titles (DIIT 0275 "Desktop Applications Development" and "Computerized Accounting"), the review gives two `units` with the same `code` and a new `variant` ('' for the first, a short form of the title for another); send `variant` back with each unit on `POST /allocation`. They are saved as two units (the second's code key is `CODE~TITLE`), timetabled separately by the Generator; every other rule applies to each. The `two_titles` warning now says they're kept separate (it no longer asks to check the code). User's decision.
+- **Why it matters:** the review lists both, marked "same code as another unit: kept separate"; React keys must include the variant.
+- **Done when:** both DIIT 0275 units save and show on the Units tab with their own titles.
