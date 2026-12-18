@@ -889,20 +889,60 @@ export async function updateLecturer(ctx: Ctx, lecturerId: string, input: Lectur
 }
 
 export async function deleteLecturer(ctx: Ctx, lecturerId: string): Promise<void> {
-  const before = await write(
+  const [before] = await removeLecturers(ctx, [lecturerId]);
+  await changed(ctx, 'lecturer.delete', lecturerId, lecturerDto(before!), null);
+}
+
+/**
+ * Removes several lecturers from the department's list at once, all or none:
+ * if any of them still teaches a group, sets a paper or invigilates, nothing
+ * is removed and the 409 names each one with what it is used for
+ * (details.inUse), so the officer can untick them or change those first.
+ */
+export async function deleteLecturers(ctx: Ctx, lecturerIds: string[]): Promise<{ removed: number }> {
+  const removed = await removeLecturers(ctx, [...new Set(lecturerIds)]);
+  for (const lecturer of removed) await changed(ctx, 'lecturer.delete', lecturer.id, lecturerDto(lecturer), null);
+  return { removed: removed.length };
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function usesText(u: repo.LecturerUses): string {
+  return [
+    u.groups && `teaches ${plural(u.groups, 'group', 'groups')}`,
+    u.papers && `sets ${plural(u.papers, 'exam paper', 'exam papers')}`,
+    u.duties && `has ${plural(u.duties, 'invigilation duty', 'invigilation duties')}`,
+  ].filter(Boolean).join(', ');
+}
+
+async function removeLecturers(ctx: Ctx, lecturerIds: string[]): Promise<LecturerRow[]> {
+  return write(
     ctx,
     async (client) => {
-      const lecturer = await ownLecturer(client, ctx, lecturerId);
-      const used = await repo.countLecturerGroups(lecturer.id, client);
-      if (used > 0) {
-        throw new AppError(409, ErrorCode.TEACHING_IN_USE, `${lecturer.fullName} teaches ${used} groups. Change those first, or mark them inactive.`);
+      const lecturers: LecturerRow[] = [];
+      for (const id of lecturerIds) lecturers.push(await ownLecturer(client, ctx, id));
+      const uses = await repo.lecturerUses(lecturerIds, client);
+      const inUse = lecturers.filter((l) => uses.has(l.id)).map((l) => ({ id: l.id, fullName: l.fullName, ...uses.get(l.id)!, text: usesText(uses.get(l.id)!) }));
+      if (inUse.length === 1 && lecturers.length === 1) {
+        throw new AppError(409, ErrorCode.TEACHING_IN_USE, `${inUse[0]!.fullName} ${inUse[0]!.text}. Change those first, or mark them inactive.`, {
+          details: { inUse },
+        });
       }
-      await repo.deleteLecturer(client, lecturer.id);
-      return lecturer;
+      if (inUse.length > 0) {
+        const names = inUse.slice(0, 3).map((l) => `${l.fullName} (${l.text})`).join('; ');
+        const more = inUse.length > 3 ? ` and ${inUse.length - 3} more` : '';
+        throw new AppError(
+          409,
+          ErrorCode.TEACHING_IN_USE,
+          `Nothing was removed: ${plural(inUse.length, 'lecturer is', 'lecturers are')} still in use: ${names}${more}. Untick them, or change those first.`,
+          { details: { inUse } },
+        );
+      }
+      await repo.deleteLecturers(client, lecturers.map((l) => l.id));
+      return lecturers;
     },
     { whilePublished: true },
   );
-  await changed(ctx, 'lecturer.delete', lecturerId, lecturerDto(before), null);
 }
 
 /** Bulk writes share the department lock and the publish check. */

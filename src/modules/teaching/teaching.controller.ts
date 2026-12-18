@@ -113,6 +113,9 @@ export async function deleteLecturer(req: Request, res: Response): Promise<void>
   await teaching.deleteLecturer(await ctx(req), param(req));
   sendSuccess(res, null);
 }
+export async function deleteLecturers(req: Request, res: Response): Promise<void> {
+  sendSuccess(res, await teaching.deleteLecturers(await ctx(req), (req.body as { ids: string[] }).ids));
+}
 export async function bulkLecturers(req: Request, res: Response): Promise<void> {
   sendSuccess(res, await bulk.bulkLecturers(await ctx(req), rows(req)));
 }

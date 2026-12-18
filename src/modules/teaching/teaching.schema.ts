@@ -81,6 +81,10 @@ export const lecturerSchema = z
   .strict();
 export const lecturerPatchSchema = z.object(lecturer).partial().strict();
 
+/** Lecturers ticked on the Lecturers tab, removed together (POST /lecturers/remove). */
+export const removeLecturersSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) }).strict();
+export type RemoveLecturersInput = z.infer<typeof removeLecturersSchema>;
+
 /** Pasted rows, each keyed by its column heading. */
 export const bulkSchema = z
   .object({ rows: z.array(z.record(z.union([z.string(), z.number(), z.null()]))).min(1).max(2000) })
