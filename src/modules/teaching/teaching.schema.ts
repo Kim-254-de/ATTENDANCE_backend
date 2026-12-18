@@ -170,6 +170,11 @@ export const allocationSaveSchema = z
   .passthrough();
 export type AllocationSaveBody = z.infer<typeof allocationSaveSchema>;
 
+/** DELETE /allocation: the term, and whether lecturers who no longer teach anything go too. */
+export const removeAllocationQuerySchema = z
+  .object({ term: z.string().trim().min(1).max(64).optional(), lecturers: z.enum(['0', '1', 'true', 'false']).optional() })
+  .strict();
+
 export const examListFileSchema = z.object({ file: z.string().min(1).max(7_000_000) }).strict();
 export type ExamListFileInput = z.infer<typeof examListFileSchema>;
 
