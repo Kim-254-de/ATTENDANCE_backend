@@ -152,7 +152,7 @@ export async function bulkCourses(ctx: Ctx, rows: Array<Record<string, unknown>>
         await savepoint(client, async () => {
           const data = await repo.loadTerm(ctx.term.id, [], client);
           const existing = data.courses.find(
-            (c) => c.programme === fields.programme && c.year === fields.year && c.semester === fields.semester && c.subClass === fields.subClass,
+            (c) => c.departmentId === ctx.department.id && c.programme === fields.programme && c.year === fields.year && c.semester === fields.semester && c.subClass === fields.subClass,
           );
           if (existing && existing.departmentId === ctx.department.id) {
             await updateCourseIn(client, ctx, existing.id, { students: fields.students, mode: fields.mode });
@@ -206,9 +206,15 @@ function noCourse(label: string, courses: CourseRow[]): string {
   return `no course '${label}' this term; add it on the Courses tab first (write it as the Courses tab shows it, e.g. '${courseLabel(courses[0]!)}')`;
 }
 
+/** Courses by label; your own course wins when another department lists the same cohort. */
+function labelMap(courses: CourseRow[], ctx: Ctx): Map<string, CourseRow> {
+  const ordered = [...courses.filter((c) => c.departmentId !== ctx.department.id), ...courses.filter((c) => c.departmentId === ctx.department.id)];
+  return new Map(ordered.map((c) => [compact(courseLabel(c)), c]));
+}
+
 async function coursesByLabel(client: PoolClient, ctx: Ctx): Promise<Map<string, CourseRow>> {
   const data = await repo.loadTerm(ctx.term.id, [], client);
-  return new Map(data.courses.map((c) => [compact(courseLabel(c)), c]));
+  return labelMap(data.courses, ctx);
 }
 
 export async function bulkUnits(ctx: Ctx, rows: Array<Record<string, unknown>>): Promise<BulkResult> {
@@ -239,7 +245,7 @@ export async function bulkUnits(ctx: Ctx, rows: Array<Record<string, unknown>>):
         if (labels.length) fields.courseIds = courseIds(labels, byLabel);
         await savepoint(client, async () => {
           const data = await repo.loadTerm(ctx.term.id, [], client);
-          const existing = data.units.find((u) => u.codeKey === compact(code));
+          const existing = data.units.find((u) => u.codeKey === compact(code) && u.departmentId === ctx.department.id);
           if (existing && existing.departmentId === ctx.department.id) {
             await updateUnitIn(client, ctx, existing.id, fields);
             updated++;
@@ -315,14 +321,14 @@ export async function bulkGroups(ctx: Ctx, rows: Array<Record<string, unknown>>)
     for (const [key, unitRows] of byUnit) {
       const firstLine = unitRows[0]![0];
       const data = await repo.loadTerm(ctx.term.id, [], client);
-      const unit = data.units.find((u) => u.codeKey === key);
+      const unit = data.units.find((u) => u.codeKey === key && u.departmentId === ctx.department.id) ?? data.units.find((u) => u.codeKey === key);
       if (!unit || unit.departmentId !== ctx.department.id) {
         const code = unitRows[0]![1]['unit_code'] ?? unitRows[0]![1]['code'] ?? key;
         const why = unit ? `${code} is ${unit.departmentCode}'s unit` : `no unit ${code}; add it on the Units tab`;
         errors.push(...unitRows.map(([line]) => ({ line, message: why })));
         continue;
       }
-      const byLabel = new Map(data.courses.map((c) => [compact(courseLabel(c)), c]));
+      const byLabel = labelMap(data.courses, ctx);
       try {
         await savepoint(client, async () => {
           const set: GroupInput[] = [];
@@ -469,7 +475,9 @@ export async function bulkPracticals(ctx: Ctx, rows: Array<Record<string, unknow
     async (client) => {
       let created = 0;
       const errors: BulkResult['errors'] = [];
-      const units = new Map((await repo.loadTerm(ctx.term.id, [], client)).units.map((u) => [u.codeKey, u]));
+      const termUnits = (await repo.loadTerm(ctx.term.id, [], client)).units;
+      // Your own unit wins when another department lists the same code.
+      const units = new Map([...termUnits.filter((u) => u.departmentId !== ctx.department.id), ...termUnits.filter((u) => u.departmentId === ctx.department.id)].map((u) => [u.codeKey, u]));
       for (const [i, raw] of rows.entries()) {
         const row = cleanRow(raw);
         try {

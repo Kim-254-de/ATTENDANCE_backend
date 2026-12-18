@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { AppError, ErrorCode } from '../../common/errors/index.js';
 import { sendCreated, sendSuccess } from '../../common/http/index.js';
+import * as allocation from './allocation.service.js';
 import * as examList from './exam-list.service.js';
 import * as exams from './exams.service.js';
 import type { PaperInput, PracticalInput } from './exams.service.js';
@@ -10,7 +11,7 @@ import * as bulk from './teaching.import.js';
 import { BUILDERS, layout, MEDIA, readWorkbook, WorkbookError } from './teaching.export.js';
 import * as teaching from './teaching.service.js';
 import type {
-  BulkInput, ExamListFileInput, ExamListSaveInput, FormatParam, IdParam, LetterQuery, ManyPaperRowsInput, PaperRowsInput, SpreadsheetInput, TermQuery,
+  AllocationSaveBody, BulkInput, ExamListFileInput, ExamListSaveInput, FormatParam, IdParam, LetterQuery, ManyPaperRowsInput, PaperRowsInput, SpreadsheetInput, TermQuery,
 } from './teaching.schema.js';
 import type { CourseInput, GroupInput, GroupPatch, LecturerInput, UnitInput } from './teaching.service.js';
 
@@ -138,6 +139,17 @@ export async function examBoard(req: Request, res: Response): Promise<void> {
 }
 
 /** POST /departments/teaching/exam-list/read: the uploaded .docx read and checked against SMARTTT. Nothing is stored. */
+/** POST /departments/teaching/allocation/read: the department's allocation document (.docx, base64) read and planned. Nothing is stored. */
+export async function readAllocation(req: Request, res: Response): Promise<void> {
+  const file = Buffer.from((req.body as ExamListFileInput).file, 'base64');
+  sendSuccess(res, await allocation.review(await ctx(req), file));
+}
+
+/** POST /departments/teaching/allocation: the reviewed document saved as the department's teaching list. */
+export async function saveAllocation(req: Request, res: Response): Promise<void> {
+  sendSuccess(res, await allocation.save(await ctx(req), req.body as AllocationSaveBody));
+}
+
 export async function readExamList(req: Request, res: Response): Promise<void> {
   const file = Buffer.from((req.body as ExamListFileInput).file, 'base64');
   sendSuccess(res, await examList.review(await ctx(req), file));

@@ -180,8 +180,9 @@ export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, Co
     for (const g of u.groups) {
       const name = `${u.code} ${g.label}`.trim();
       const l = g.lecturerId ? lecturers.get(g.lecturerId) : undefined;
-      if (!l) add('no_lecturer', `${name} has no lecturer.`, u);
-      else named.set(l.id, l);
+      // A class whose lecturer another department names ("DECIA") isn't missing one.
+      if (l) named.set(l.id, l);
+      else if (!g.lecturerNote) add('no_lecturer', `${name} has no lecturer.`, u);
       if (g.members.length === 0) add('empty_group', `${name} has no courses in it.`, u);
       for (const m of g.members) inGroups.set(m.courseId, [...(inGroups.get(m.courseId) ?? []), m]);
     }
@@ -305,6 +306,8 @@ export interface UnitDto {
     students: number;
     lecturerId: string | null;
     lecturer: string | null;
+    /** Who names the lecturer when the department doesn't ("DECIA"); '' otherwise. */
+    lecturerNote: string;
     lectureHours: number | null;
     practicalHours: number | null;
     cfHours: number | null;
@@ -344,6 +347,7 @@ function unitDto(
         students: groupStudents(g, courses),
         lecturerId: g.lecturerId,
         lecturer: l ? displayName(l) : null,
+        lecturerNote: g.lecturerNote,
         lectureHours: g.lectureHours,
         practicalHours: g.practicalHours,
         cfHours: g.cfHours,
@@ -498,13 +502,12 @@ function courseValues(data: TermData, ctx: Ctx, current: repo.CourseValues | nul
   };
   if (!v.programme) throw invalid('Give the programme.');
   if (!v.year || !v.semester || !v.students) throw invalid("Give the course's year, semester and number of students.");
+  // Only your own list must not have it twice: another department may list the same cohort for
+  // its own units (the Generator takes the two as one class row).
   const clash = data.courses.find(
-    (c) => c.id !== ignoreId && c.programme === v.programme && c.year === v.year && c.semester === v.semester && c.subClass === v.subClass,
+    (c) => c.id !== ignoreId && c.departmentId === ctx.department.id && c.programme === v.programme && c.year === v.year && c.semester === v.semester && c.subClass === v.subClass,
   );
-  if (clash) {
-    const owner = clash.departmentId === ctx.department.id ? 'your department' : clash.departmentCode;
-    throw new AppError(409, ErrorCode.TEACHING_TAKEN, `${courseLabel(clash)} is already entered by ${owner}.`);
-  }
+  if (clash) throw new AppError(409, ErrorCode.TEACHING_TAKEN, `${courseLabel(clash)} is already on your list.`);
   return v;
 }
 
@@ -595,11 +598,10 @@ function unitValues(data: TermData, ctx: Ctx, current: UnitRow | null, input: Un
   if (!(roomType in ROOM_TYPES)) throw invalid('Room type must be Lecture hall, Lab or Seminar room.');
   if (classLength > weeklyHours) throw invalid("A class can't be longer than the unit's hours per week.");
   const codeKey = compact(code);
-  const clash = data.units.find((u) => u.codeKey === codeKey && u.id !== current?.id);
-  if (clash) {
-    const owner = clash.departmentId === ctx.department.id ? 'your department' : clash.departmentCode;
-    throw new AppError(409, ErrorCode.TEACHING_TAKEN, `${clash.code} is already entered by ${owner}.`);
-  }
+  // Another department may list the same unit for its own students: the Generator puts groups
+  // of one unit with the same lecturer in one class.
+  const clash = data.units.find((u) => u.codeKey === codeKey && u.id !== current?.id && u.departmentId === ctx.department.id);
+  if (clash) throw new AppError(409, ErrorCode.TEACHING_TAKEN, `${clash.code} is already on your list.`);
   return { code, codeKey, title, weeklyHours, classLength, roomType };
 }
 
@@ -667,6 +669,8 @@ export async function deleteUnit(ctx: Ctx, unitId: string): Promise<void> {
 export interface GroupInput {
   label?: string;
   members: Array<{ courseId: string; students?: number | null }>;
+  /** Who names the lecturer ("DECIA"); absent keeps a kept group's. */
+  lecturerNote?: string;
   /** Absent: a group kept by label keeps its lecturer. */
   lecturerId?: string | null;
   lectureHours?: number | null;
@@ -722,6 +726,7 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
     values.push({
       label,
       lecturerId: 'lecturerId' in g ? await lecturerFor(client, ctx, g.lecturerId) : (kept?.lecturerId ?? null),
+      ...(g.lecturerNote !== undefined ? { lecturerNote: g.lecturerNote.trim().slice(0, 80) } : {}),
       lectureHours: g.lectureHours !== undefined ? g.lectureHours : (kept?.lectureHours ?? null),
       practicalHours: g.practicalHours !== undefined ? g.practicalHours : (kept?.practicalHours ?? null),
       cfHours: g.cfHours !== undefined ? g.cfHours : (kept?.cfHours ?? null),

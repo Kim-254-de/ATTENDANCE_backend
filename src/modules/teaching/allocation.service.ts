@@ -1,0 +1,219 @@
+import type { PoolClient } from 'pg';
+import { AppError, ErrorCode } from '../../common/errors/index.js';
+import { AuditAction } from '../../db/types.js';
+import { smartttClient } from '../../integrations/smarttt/index.js';
+import { lecturerKey, readAllocation } from './allocation.read.js';
+import { planAllocation, type AllocationPlan, type Programme } from './allocation.plan.js';
+import * as repo from './teaching.repository.js';
+import { compact, type CourseMode, type RoomType } from './teaching.repository.js';
+import {
+  audit,
+  createCourseIn,
+  createLecturerIn,
+  createUnitIn,
+  setGroupsIn,
+  updateCourseIn,
+  updateLecturerIn,
+  updateUnitIn,
+  writeTeaching,
+  type Ctx,
+} from './teaching.service.js';
+
+/**
+ * "Upload allocation document" on the Teaching page: the department's course
+ * allocation (Word) read into its courses, lecturers, units and groups
+ * (allocation.read.ts, allocation.plan.ts), reviewed, and saved in one go as
+ * the department's teaching list for the term. Uploading again updates the
+ * list in place: courses by programme, year, semester and group; units by
+ * code; and the department's units the document no longer lists are removed
+ * (unless an exam paper or practical still uses them).
+ */
+
+export interface AllocationReview extends AllocationPlan {
+  /** SMARTTT's programmes, to choose one for a class by hand. Empty when SMARTTT can't be read. */
+  programmes: Programme[];
+  /** Your units this upload removes, and those it would remove but keeps for their exam papers or practicals. */
+  removes: string[];
+  keeps: string[];
+  summary: { courses: number; lecturers: number; newLecturers: number; units: number; groups: number; mergedGroups: number; mustFix: number };
+}
+
+export async function review(ctx: Ctx, file: Buffer): Promise<AllocationReview> {
+  const doc = await readAllocation(file);
+  if (doc.rows.length === 0) {
+    throw new AppError(422, ErrorCode.VALIDATION_FAILED, 'No unit rows were found under a class heading (a programme with its year and semester) in this document.');
+  }
+  const [programmes, own, data] = await Promise.all([
+    smartttClient.programs(),
+    repo.listLecturers(ctx.department.id),
+    repo.loadTerm(ctx.term.id),
+  ]);
+  const plan = planAllocation(doc, programmes, own.map((l) => ({ id: l.id, fullName: l.fullName })));
+  const listed = new Set(plan.units.map((u) => compact(u.code)));
+  const gone = data.units.filter((u) => u.departmentId === ctx.department.id && !listed.has(u.codeKey));
+  const inExams = await repo.unitsInExams(gone.map((u) => u.id));
+  return {
+    ...plan,
+    programmes,
+    removes: gone.filter((u) => !inExams.has(u.id)).map((u) => u.code),
+    keeps: gone.filter((u) => inExams.has(u.id)).map((u) => u.code),
+    summary: {
+      courses: plan.courses.length,
+      lecturers: plan.lecturers.length,
+      newLecturers: plan.lecturers.filter((l) => !l.existingId).length,
+      units: plan.units.length,
+      groups: plan.units.reduce((n, u) => n + u.groups.length, 0),
+      mergedGroups: plan.units.reduce((n, u) => n + u.groups.filter((g) => g.merged).length, 0),
+      mustFix: plan.warnings.filter((w) => w.code === 'needs_students' || w.code === 'needs_year').length,
+    },
+  };
+}
+
+export interface AllocationSaveInput {
+  courses: Array<{ key: string; programme: string; year: number; semester: number; subClass: string; students: number; mode: CourseMode }>;
+  lecturers: Array<{ key: string; title: string; fullName: string; employmentType: 'full_time' | 'part_time'; phone: string }>;
+  units: Array<{
+    code: string;
+    title: string;
+    weeklyHours: number;
+    classLength: number;
+    roomType: RoomType;
+    groups: Array<{
+      label: string;
+      lecturerKey: string | null;
+      lecturerNote?: string;
+      lectureHours: number | null;
+      practicalHours: number | null;
+      cfHours: number | null;
+      members: Array<{ courseKey: string; students: number | null }>;
+    }>;
+  }>;
+}
+
+export interface AllocationSaved {
+  courses: { created: number; updated: number; removed: number };
+  lecturers: { created: number; reused: number };
+  units: { created: number; updated: number; removed: number; kept: string[] };
+  groups: number;
+}
+
+const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ').toUpperCase();
+
+/** Writes the reviewed document as the department's teaching list for the term: all of it, or nothing. */
+export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<AllocationSaved> {
+  const courseKeys = new Set(input.courses.map((c) => c.key));
+  const lecturerKeys = new Set(input.lecturers.map((l) => l.key));
+  for (const u of input.units) {
+    for (const g of u.groups) {
+      if (g.lecturerKey && !lecturerKeys.has(g.lecturerKey)) throw AppError.badRequest(`${u.code}: a group names a lecturer that isn't in the upload.`);
+      for (const m of g.members) if (!courseKeys.has(m.courseKey)) throw AppError.badRequest(`${u.code}: a group names a class that isn't in the upload.`);
+    }
+  }
+  const codes = input.units.map((u) => compact(u.code));
+  if (new Set(codes).size !== codes.length) throw AppError.badRequest('A unit code is in the upload twice.');
+
+  const result = await writeTeaching(ctx, async (client: PoolClient): Promise<AllocationSaved> => {
+    const out: AllocationSaved = {
+      courses: { created: 0, updated: 0, removed: 0 },
+      lecturers: { created: 0, reused: 0 },
+      units: { created: 0, updated: 0, removed: 0, kept: [] },
+      groups: 0,
+    };
+
+    // Lecturers: one already on the list by this name is used (and given a phone it lacks).
+    const own = new Map((await repo.listLecturers(ctx.department.id, client)).map((l) => [lecturerKey(l.fullName), l]));
+    const lecturerIds = new Map<string, string>();
+    for (const l of input.lecturers) {
+      const found = own.get(lecturerKey(l.fullName));
+      if (found) {
+        if (!found.phone && l.phone) await updateLecturerIn(client, ctx, found, { phone: l.phone });
+        lecturerIds.set(l.key, found.id);
+        out.lecturers.reused++;
+        continue;
+      }
+      const made = await createLecturerIn(client, ctx, { title: l.title, fullName: l.fullName, employmentType: l.employmentType, phone: l.phone, staffNumber: null });
+      own.set(lecturerKey(made.fullName), made);
+      lecturerIds.set(l.key, made.id);
+      out.lecturers.created++;
+    }
+
+    // Courses: your own course of that programme, year, semester and group is updated, else added.
+    let data = await repo.loadTerm(ctx.term.id, [], client);
+    const courseIds = new Map<string, string>();
+    for (const c of input.courses) {
+      const programme = squash(c.programme);
+      const subClass = squash(c.subClass);
+      const existing = data.courses.find(
+        (x) => x.departmentId === ctx.department.id && x.programme === programme && x.year === c.year && x.semester === c.semester && x.subClass === subClass,
+      );
+      if (existing) {
+        await updateCourseIn(client, ctx, existing.id, { students: c.students, mode: c.mode });
+        courseIds.set(c.key, existing.id);
+        out.courses.updated++;
+      } else {
+        const made = await createCourseIn(client, ctx, { programme, year: c.year, semester: c.semester, subClass, students: c.students, mode: c.mode });
+        courseIds.set(c.key, made.id);
+        out.courses.created++;
+      }
+    }
+
+    // Units and their groups.
+    data = await repo.loadTerm(ctx.term.id, [], client);
+    const ownUnits = new Map(data.units.filter((u) => u.departmentId === ctx.department.id).map((u) => [u.codeKey, u]));
+    for (const u of input.units) {
+      const taking = [...new Set(u.groups.flatMap((g) => g.members.map((m) => courseIds.get(m.courseKey)!)))];
+      const fields = { code: u.code, title: u.title, weeklyHours: u.weeklyHours, classLength: Math.min(u.classLength, u.weeklyHours), roomType: u.roomType, courseIds: taking };
+      const existing = ownUnits.get(compact(u.code));
+      let unitId: string;
+      if (existing) {
+        await updateUnitIn(client, ctx, existing.id, fields);
+        unitId = existing.id;
+        out.units.updated++;
+      } else {
+        unitId = (await createUnitIn(client, ctx, fields)).id;
+        out.units.created++;
+      }
+      await setGroupsIn(
+        client,
+        ctx,
+        unitId,
+        u.groups.map((g) => ({
+          label: g.label,
+          lecturerId: g.lecturerKey ? (lecturerIds.get(g.lecturerKey) ?? null) : null,
+          lecturerNote: g.lecturerKey ? '' : (g.lecturerNote ?? ''),
+          lectureHours: g.lectureHours,
+          practicalHours: g.practicalHours,
+          cfHours: g.cfHours,
+          members: g.members.map((m) => ({ courseId: courseIds.get(m.courseKey)!, students: m.students })),
+        })),
+      );
+      out.groups += u.groups.length;
+    }
+
+    // What the document no longer lists.
+    const listed = new Set(input.units.map((u) => compact(u.code)));
+    const gone = [...ownUnits.values()].filter((u) => !listed.has(u.codeKey));
+    const inExams = await repo.unitsInExams(gone.map((u) => u.id), client);
+    for (const u of gone) {
+      if (inExams.has(u.id)) {
+        out.units.kept.push(u.code);
+        continue;
+      }
+      await repo.deleteUnit(client, u.id);
+      out.units.removed++;
+    }
+    data = await repo.loadTerm(ctx.term.id, [], client);
+    const used = new Set(data.units.flatMap((u) => u.courseIds));
+    const kept = new Set(courseIds.values());
+    for (const c of data.courses) {
+      if (c.departmentId === ctx.department.id && !kept.has(c.id) && !used.has(c.id)) {
+        await repo.deleteCourse(client, c.id);
+        out.courses.removed++;
+      }
+    }
+    return out;
+  });
+  await audit(ctx, AuditAction.TEACHING_CHANGED, { what: 'allocation.upload', ...result });
+  return result;
+}
+

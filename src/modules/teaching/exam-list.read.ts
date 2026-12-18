@@ -137,14 +137,16 @@ function decode(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
-const textOf = (n: Node): string => (n.tag === `${W}t` || n.tag === `${W}tab` || n.tag === `${W}br` ? n.text : n.children.map(textOf).join(''));
+// Paragraphs inside a table cell are separate lines ("…MANAGEMENT" / "YEAR 1 SEMESTER 2"): keep a space between them.
+const textOf = (n: Node): string =>
+  n.tag === `${W}t` || n.tag === `${W}tab` || n.tag === `${W}br` ? n.text : n.children.map(textOf).join('') + (n.tag === `${W}p` ? ' ' : '');
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** Every cell of a table row as text, nested tables flattened into their cell. */
 const cellsOf = (row: Node): string[] => row.children.filter((c) => c.tag === `${W}tc`).map((c) => clean(textOf(c)));
 
 /** The paragraphs and tables of the body in order, tables yielded as their rows. */
-function* blocks(body: Node): Generator<{ kind: 'p'; text: string } | { kind: 'row'; cells: string[] }> {
+function* blocks(body: Node): Generator<DocumentBlock> {
   for (const el of body.children) {
     if (el.tag === `${W}p`) yield { kind: 'p', text: clean(textOf(el)) };
     else if (el.tag === `${W}tbl`) {
@@ -159,8 +161,12 @@ function* blocks(body: Node): Generator<{ kind: 'p'; text: string } | { kind: 'r
 /** Words, not a serial number, a header word or punctuation. */
 const isWords = (s: string) => /[A-Za-z]{2}/.test(s) && !HEADER_WORDS.test(s);
 
-export async function readExamList(file: Buffer): Promise<ListedEntry[]> {
-  if (file.length > MAX_BYTES) throw new AppError(413, ErrorCode.VALIDATION_FAILED, 'The document is over 5 MB.');
+/** A paragraph's text, or a table row's cells, in the order the document has them. */
+export type DocumentBlock = { kind: 'p'; text: string } | { kind: 'row'; cells: string[] };
+
+/** The body of a Word document (.docx) as paragraphs and table rows. 422 when it isn't one. */
+export async function documentBlocks(file: Buffer, maxBytes = MAX_BYTES): Promise<DocumentBlock[]> {
+  if (file.length > maxBytes) throw new AppError(413, ErrorCode.VALIDATION_FAILED, `The document is over ${Math.round(maxBytes / 1024 / 1024)} MB.`);
   let xml: string | undefined;
   try {
     const zip = await JSZip.loadAsync(file);
@@ -174,7 +180,10 @@ export async function readExamList(file: Buffer): Promise<ListedEntry[]> {
   const root = parseXml(xml);
   const body = root.children.find((n) => n.tag === `${W}document`)?.children.find((n) => n.tag === `${W}body`);
   if (!body) throw new AppError(422, ErrorCode.VALIDATION_FAILED, "The document's text couldn't be read.");
+  return [...blocks(body)];
+}
 
+export async function readExamList(file: Buffer): Promise<ListedEntry[]> {
   const entries: ListedEntry[] = [];
   let section = '';
   let sectionOdel = false;
@@ -182,7 +191,7 @@ export async function readExamList(file: Buffer): Promise<ListedEntry[]> {
     section = text.slice(0, 200);
     sectionOdel = ODEL_HEADING.test(text);
   };
-  for (const block of blocks(body)) {
+  for (const block of await documentBlocks(file)) {
     if (block.kind === 'p') {
       // A short line on its own in capitals (or naming ODEL) is a heading; letter text ("Dear Sir, ...") isn't.
       const t = block.text;
