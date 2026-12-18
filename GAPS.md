@@ -258,3 +258,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
   Also: board groups now carry `lecturerNote`; a group with a note and no lecturer is not a `no_lecturer` problem. Courses and units are now unique per department, not per term: another department may list the same cohort or unit (`TEACHING_TAKEN` now only for your own list: "… is already on your list."). Migration 045.
 - **Why it matters:** the Teaching page gets one "Upload allocation document" button with a review screen; Wayler's Word/PDF reading in the Paste dialogs is replaced by it (user's decision). Lecturers from a document have no staff number: `no_staff_number` still holds up publishing until they are added on the Lecturers tab.
 - **Done when:** the Teaching page uploads both January-April 2027 documents, shows the review, and saves.
+
+### F-16 · Medium · A missing lecturer or staff number no longer holds up publishing
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/allocation-document-upload)
+- **What changed:** `GET /departments/teaching` now splits what's missing: `problems` (must be fixed before publishing, as before) and a new `notices` array with `no_lecturer` and `no_staff_number` (user's decision: lecturers and staff numbers may be added after publishing; publish again then). `summary.problems` counts only `problems`; new `summary.notices`. `POST /publish` refuses (409 TEACHING_NOT_READY) only for `problems`.
+- **Why it matters:** the Publish button must be enabled when only notices are left, and the notices shown as "to add later", not as blockers.
+- **Done when:** a list with groups without lecturers publishes from the Teaching page.

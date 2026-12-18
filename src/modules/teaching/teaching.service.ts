@@ -167,7 +167,16 @@ export interface Problem {
   unitId: string | null;
 }
 
-/** What must be fixed before the department can publish. */
+/**
+ * What a department may still add after publishing (user's decision, 2026-12-19): a group's
+ * lecturer and a lecturer's staff number. The Director can timetable a class without them, and
+ * the department publishes again once they're in.
+ */
+const LATER = new Set(['no_lecturer', 'no_staff_number']);
+export const blocking = (found: Problem[]): Problem[] => found.filter((p) => !LATER.has(p.code));
+export const notices = (found: Problem[]): Problem[] => found.filter((p) => LATER.has(p.code));
+
+/** What the department's list lacks; `blocking` of it must be fixed before publishing. */
 export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, CourseRow>, lecturers: Map<string, LecturerRow>): Problem[] {
   const found: Problem[] = [];
   const add = (code: string, message: string, unit?: UnitRow) => found.push({ code, message, unitId: unit?.id ?? null });
@@ -369,9 +378,12 @@ export interface BoardDto {
   otherCourses: CourseDto[];
   units: UnitDto[];
   lecturers: Array<LecturerDto & { groups: number; weeklyHours: number }>;
+  /** Must be fixed before publishing. */
   problems: Problem[];
+  /** Missing lecturers and staff numbers: shown, but they don't hold up publishing. */
+  notices: Problem[];
   times: { publishedVersion: number | null; error: string | null };
-  summary: { courses: number; units: number; groups: number; withLecturer: number; changed: number; problems: number };
+  summary: { courses: number; units: number; groups: number; withLecturer: number; changed: number; problems: number; notices: number };
 }
 
 async function publishedTimes(term: GeneratorTerm): Promise<{ publishedVersion: number | null; classes: Record<string, Meeting[]>; error: string | null }> {
@@ -415,7 +427,8 @@ export async function board(ctx: Ctx): Promise<BoardDto> {
     lecturers: [...data.lecturers.values()]
       .filter((l) => l.departmentId === ctx.department.id)
       .map((l) => ({ ...lecturerDto(l), groups: ownGroups.get(l.id) ?? 0, weeklyHours: load.get(person(l)) ?? 0 })),
-    problems: found,
+    problems: blocking(found),
+    notices: notices(found),
     times: { publishedVersion: times.publishedVersion, error: times.error },
     summary: {
       courses: ownCourses.length,
@@ -423,7 +436,8 @@ export async function board(ctx: Ctx): Promise<BoardDto> {
       groups: own.reduce((n, u) => n + u.groups.length, 0),
       withLecturer: own.reduce((n, u) => n + u.groups.filter((g) => g.lecturerId).length, 0),
       changed: units.filter((u) => u.changedSincePublished).length,
-      problems: found.length,
+      problems: blocking(found).length,
+      notices: notices(found).length,
     },
   };
 }
@@ -780,7 +794,7 @@ export async function publish(ctx: Ctx): Promise<BoardDto> {
     const data = await repo.loadTerm(ctx.term.id, [], client);
     const courses = new Map(data.courses.map((c) => [c.id, c]));
     const own = data.units.filter((u) => u.departmentId === ctx.department.id);
-    const found = problems(own, data.units, courses, data.lecturers);
+    const found = blocking(problems(own, data.units, courses, data.lecturers));
     if (found.length > 0) {
       throw new AppError(409, ErrorCode.TEACHING_NOT_READY, `${found.length} things must be fixed before publishing: ${found[0]!.message}`, {
         details: { problems: found.slice(0, 50) },

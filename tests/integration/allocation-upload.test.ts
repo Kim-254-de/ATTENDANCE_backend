@@ -141,6 +141,7 @@ interface BoardBody {
   units: Array<{ code: string; groups: Array<{ label: string; students: number; lecturer: string | null; lecturerNote: string }> }>;
   lecturers: Array<{ fullName: string; phone: string }>;
   problems: Array<{ code: string; message: string }>;
+  notices: Array<{ code: string; message: string }>;
 }
 
 /** What the review gave, as the save takes it. */
@@ -238,7 +239,11 @@ describe('a department uploads its allocation document', () => {
     expect(b.lecturers.map((l) => [l.fullName, l.phone])).toEqual([['Amos Test', '0700000002'], ['Bea Example', '0700000003'], ['Cy Sample', '0700000006']]);
     // Group B's lecturer is DECIA's to name: it says so, and doesn't hold up publishing.
     expect(cosc103.groups.find((g) => g.label === 'GR B')!.lecturerNote).toBe('DECIA');
-    expect(b.problems.map((p) => p.code)).toEqual(['no_staff_number', 'no_staff_number', 'no_staff_number']);
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.code)).toEqual(['no_staff_number', 'no_staff_number', 'no_staff_number']);
+    // Lecturers' staff numbers can come later: the list publishes without them.
+    expect((await cs.post('/publish')).status).toBe(200);
+    expect((await cs.post('/reopen')).status).toBe(200);
   });
 
   it('updates the list in place when uploaded again, removing what the document no longer lists', async () => {

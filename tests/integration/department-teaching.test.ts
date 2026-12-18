@@ -83,6 +83,7 @@ interface BoardBody {
   units: Array<{ id: string; code: string; servicing: boolean; changedSincePublished: boolean; groups: Array<{ id: string; key: string; label: string; students: number; lecturer: string | null; meetings: unknown[] }> }>;
   lecturers: Array<{ id: string; fullName: string; weeklyHours: number }>;
   problems: Array<{ code: string; message: string }>;
+  notices: Array<{ code: string; message: string }>;
 }
 
 let cs: ReturnType<typeof api>;
@@ -170,7 +171,9 @@ describe('a department enters, publishes and the Generator reads it', () => {
     const b = body<BoardBody>(await cs.get('')).data;
     expect(b.units[0]!.code).toBe('COSC 103');
     expect(b.units[0]!.groups.map((g) => [g.key, g.students])).toEqual([['COSC103-MAIN', 160]]);
-    expect(b.problems.map((p) => p.code)).toEqual(['no_lecturer']);
+    // A missing lecturer can be added after publishing: a notice, not a problem.
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.code)).toEqual(['no_lecturer']);
 
     expect((await cs.post('/units', { code: 'COSC103', title: 'X', weeklyHours: 3, classLength: 1, courseIds: [y1] })).status).toBe(409);
     // Another department may list the same unit for its own students.
