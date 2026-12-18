@@ -181,6 +181,13 @@ export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, Co
   const found: Problem[] = [];
   const add = (code: string, message: string, unit?: UnitRow) => found.push({ code, message, unitId: unit?.id ?? null });
   if (own.length === 0) add('no_units', 'Add at least one unit.');
+  // A class saved before its number was known: the Director needs it to choose a room.
+  const ownCourses = new Set<string>();
+  for (const u of own) for (const id of u.courseIds) ownCourses.add(id);
+  for (const id of ownCourses) {
+    const c = courses.get(id);
+    if (c && c.students === 0) add('no_students', `Give the number of students in ${courseLabel(c)} on the Courses tab.`);
+  }
   const named = new Map<string, LecturerRow>();
   for (const u of own) {
     if (u.courseIds.length === 0) add('no_courses', `${u.code} has no courses taking it.`, u);
@@ -515,7 +522,9 @@ function courseValues(data: TermData, ctx: Ctx, current: repo.CourseValues | nul
     mode: input.mode ?? current?.mode ?? 'regular',
   };
   if (!v.programme) throw invalid('Give the programme.');
-  if (!v.year || !v.semester || !v.students) throw invalid("Give the course's year, semester and number of students.");
+  if (!v.year || !v.semester) throw invalid("Give the course's year and semester.");
+  // 0 students: not given yet (an allocation document without the number). Publishing waits for it.
+  if (!(v.students >= 0 && v.students <= 5000)) throw invalid('Give the number of students, 0 to 5000.');
   // Only your own list must not have it twice: another department may list the same cohort for
   // its own units (the Generator takes the two as one class row).
   const clash = data.courses.find(
