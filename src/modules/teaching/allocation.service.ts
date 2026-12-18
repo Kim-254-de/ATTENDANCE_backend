@@ -58,7 +58,7 @@ export async function review(ctx: Ctx, file: Buffer): Promise<AllocationReview> 
       c.yearGuessed = true;
     }
   }
-  const listed = new Set(plan.units.map((u) => compact(u.code)));
+  const listed = new Set(plan.units.map(unitKey));
   const gone = data.units.filter((u) => u.departmentId === ctx.department.id && !listed.has(u.codeKey));
   const inExams = await repo.unitsInExams(gone.map((u) => u.id));
   return {
@@ -83,6 +83,8 @@ export interface AllocationSaveInput {
   lecturers: Array<{ key: string; title: string; fullName: string; employmentType: 'full_time' | 'part_time'; phone: string }>;
   units: Array<{
     code: string;
+    /** '' for the first unit with this code; another unit under the same code has a short form of its title. */
+    variant?: string;
     title: string;
     weeklyHours: number;
     classLength: number;
@@ -106,6 +108,12 @@ export interface AllocationSaved {
   groups: number;
 }
 
+/** A unit's key on the department's list: its code, and for another unit under the same code a short form of its title. */
+const unitKey = (u: { code: string; variant?: string }): string => {
+  const v = compact(u.variant ?? '').slice(0, 24);
+  return v ? `${compact(u.code)}~${v}` : compact(u.code);
+};
+
 const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ').toUpperCase();
 
 /** Writes the reviewed document as the department's teaching list for the term: all of it, or nothing. */
@@ -118,8 +126,8 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
       for (const m of g.members) if (!courseKeys.has(m.courseKey)) throw AppError.badRequest(`${u.code}: a group names a class that isn't in the upload.`);
     }
   }
-  const codes = input.units.map((u) => compact(u.code));
-  if (new Set(codes).size !== codes.length) throw AppError.badRequest('A unit code is in the upload twice.');
+  const codes = input.units.map(unitKey);
+  if (new Set(codes).size !== codes.length) throw AppError.badRequest('A unit is in the upload twice (same code and title).');
 
   const result = await writeTeaching(ctx, async (client: PoolClient): Promise<AllocationSaved> => {
     const out: AllocationSaved = {
@@ -171,8 +179,11 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
     const ownUnits = new Map(data.units.filter((u) => u.departmentId === ctx.department.id).map((u) => [u.codeKey, u]));
     for (const u of input.units) {
       const taking = [...new Set(u.groups.flatMap((g) => g.members.map((m) => courseIds.get(m.courseKey)!)))];
-      const fields = { code: u.code, title: u.title, weeklyHours: u.weeklyHours, classLength: Math.min(u.classLength, u.weeklyHours), roomType: u.roomType, courseIds: taking };
-      const existing = ownUnits.get(compact(u.code));
+      const fields = {
+        code: u.code, variant: u.variant ?? '', title: u.title, weeklyHours: u.weeklyHours,
+        classLength: Math.min(u.classLength, u.weeklyHours), roomType: u.roomType, courseIds: taking,
+      };
+      const existing = ownUnits.get(unitKey(u));
       let unitId: string;
       if (existing) {
         await updateUnitIn(client, ctx, existing.id, fields);
@@ -200,7 +211,7 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
     }
 
     // What the document no longer lists.
-    const listed = new Set(input.units.map((u) => compact(u.code)));
+    const listed = new Set(input.units.map(unitKey));
     const gone = [...ownUnits.values()].filter((u) => !listed.has(u.codeKey));
     const inExams = await repo.unitsInExams(gone.map((u) => u.id), client);
     for (const u of gone) {

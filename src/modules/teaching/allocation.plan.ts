@@ -80,6 +80,8 @@ export interface PlanGroup {
 
 export interface PlanUnit {
   code: string;
+  /** '' for the first unit with this code; a short form of the title for another unit the document gives the same code. */
+  variant: string;
   title: string;
   weeklyHours: number;
   classLength: number;
@@ -239,10 +241,39 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     });
   }
 
+  // -- units: one code may stand for two units ("DIIT 0275": Desktop Applications Development, and
+  // Computerized Accounting). Each title is its own unit, timetabled apart; every rule applies to each. --
+  const variantOf = new Map<DocRow, string>();
+  const titlesOfCode = new Map<string, Array<{ title: string; variant: string }>>();
+  for (const r of doc.rows) {
+    const list = titlesOfCode.get(compact(r.code)) ?? [];
+    let found = list.find((x) => sameTitle(x.title, r.title));
+    if (!found) {
+      found = { title: r.title, variant: list.length === 0 ? '' : compact(r.title).slice(0, 24) || `${list.length + 1}` };
+      list.push(found);
+      titlesOfCode.set(compact(r.code), list);
+    }
+    variantOf.set(r, found.variant);
+  }
+  const unitOf = (r: DocRow) => {
+    const v = variantOf.get(r) ?? '';
+    return v ? `${compact(r.code)}~${v}` : compact(r.code);
+  };
+  for (const [code, list] of titlesOfCode) {
+    if (list.length > 1) {
+      const shown = doc.rows.find((r) => compact(r.code) === code)!.code;
+      warnings.push({
+        line: null,
+        code: 'two_titles',
+        message: `${shown} is used for ${list.length} units (${list.map((x) => `"${x.title}"`).join(' and ')}): they're kept as separate units and timetabled separately. Correct the code later if it's a typo.`,
+      });
+    }
+  }
+
   // -- each row as a class of its unit --
   const rowsByUnitCohort = new Map<string, DocRow[]>();
   for (const r of doc.rows) {
-    const k = `${compact(r.code)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`;
+    const k = `${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`;
     rowsByUnitCohort.set(k, [...(rowsByUnitCohort.get(k) ?? []), r]);
   }
   const candidates: Candidate[] = [];
@@ -251,7 +282,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     const c = cohorts.get(r.cohortId)!;
     const subs = groupCourse.get(c.id);
     const whole = (keys: string[]) => keys.map((courseKey) => ({ courseKey, students: null }));
-    const siblings = rowsByUnitCohort.get(`${compact(r.code)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`)!;
+    const siblings = rowsByUnitCohort.get(`${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`)!;
     const partLabels = [...new Set(siblings.map((s) => s.group ?? ''))];
     const groupsInPart = partLabels.length;
     const place = partLabels.indexOf(r.group ?? '');
@@ -303,7 +334,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       // then "EDCI 322"): the row without a group is for the groups not listed.
       const listedFor = new Set(
         doc.rows
-          .filter((o) => o !== r && o.cohortId === r.cohortId && compact(o.code) === compact(r.code))
+          .filter((o) => o !== r && o.cohortId === r.cohortId && unitOf(o) === unitOf(r))
           .map((o) => ownGroup(o.groupOf) ?? ownGroup(o.group))
           .filter((k): k is string => k !== null),
       );
@@ -313,7 +344,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       members = whole(courseKeysOf.get(c.id)!);
     }
     candidates.push({
-      unit: compact(r.code), cohortId: c.id, label: r.group ?? '', lecturerKey: r.lecturer?.key ?? null, lecturerNote: r.lecturerNote,
+      unit: unitOf(r), cohortId: c.id, label: r.group ?? '', lecturerKey: r.lecturer?.key ?? null, lecturerNote: r.lecturerNote,
       lectureHours: r.lecture, practicalHours: r.practical, cfHours: r.cf, members, lines: [r.line], cohorts: new Set([c.id]), shared,
     });
   }
@@ -357,11 +388,9 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
 
   // -- units, their groups named --
   const units: PlanUnit[] = [];
-  const titles = new Map<string, Set<string>>();
-  for (const r of doc.rows) titles.set(compact(r.code), (titles.get(compact(r.code)) ?? new Set()).add(r.title));
-  const order = [...new Set(doc.rows.map((r) => compact(r.code)))];
+  const order = [...new Set(doc.rows.map(unitOf))];
   for (const unitKey of order) {
-    const rows = doc.rows.filter((r) => compact(r.code) === unitKey);
+    const rows = doc.rows.filter((r) => unitOf(r) === unitKey);
     const groups = kept.filter((k) => k.unit === unitKey);
     const used = new Set(groups.map((g) => g.label).filter(Boolean));
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -384,12 +413,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       } satisfies PlanGroup;
     });
     const weekly = weeklyHoursOf(rows);
-    const t = [...titles.get(unitKey)!];
-    const other = t.find((x) => !sameTitle(x, t[0]!));
-    if (other) {
-      warnings.push({ line: rows[0]!.line, code: 'two_titles', message: `${rows[0]!.code} is listed as "${t[0]}" and "${other}": check the code of one of them.` });
-    }
-    units.push({ code: rows[0]!.code, title: rows[0]!.title, weeklyHours: weekly, classLength: classLengthOf(weekly), roomType: 'lecture_hall', groups: named });
+    units.push({ code: rows[0]!.code, variant: variantOf.get(rows[0]!) ?? '', title: rows[0]!.title, weeklyHours: weekly, classLength: classLengthOf(weekly), roomType: 'lecture_hall', groups: named });
   }
 
   return { department: doc.department, courses, lecturers: [...lecturers.values()], units, skipped: doc.skipped, warnings };

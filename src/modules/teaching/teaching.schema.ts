@@ -151,6 +151,7 @@ export const allocationSaveSchema = z
     }).strict()).max(2000),
     units: z.array(z.object({
       code: z.string().trim().min(2).max(64),
+      variant: z.string().trim().max(40).optional(),
       title: z.string().trim().min(1).max(255),
       weeklyHours: z.number().int().min(1).max(20),
       classLength: z.number().int().min(1).max(6),

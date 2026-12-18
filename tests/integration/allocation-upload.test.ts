@@ -306,6 +306,28 @@ describe('a department uploads its allocation document', () => {
     expect(body<BoardBody>(await biz.get('')).data.problems).toEqual([]);
   });
 
+  it('saves two units under one code as two units, and updates both on a second upload', async () => {
+    const doc = await allocation([
+      'DEPARTMENT OF COMPUTER SCIENCE AND ICT',
+      'DIPLOMA IN INFORMATION TECHNOLOGY',
+      [
+        ['YEAR 2 SEMESTER 1 – (3 Students)'], HEAD,
+        ['DIIT 0275', 'Desktop Applications Development', '30', '30', '3.0', 'Pat Coder (FT)', '0700000040'],
+        ['YEAR 2 SEMESTER 2 (5 Students)'], HEAD,
+        ['DIIT 0275', 'Computerized Accounting', '30', '30', '3.0', 'Jo Ledger (FT)', '0700000041'],
+      ],
+    ]);
+    const r = body<Review>(await cs.post('/allocation/read', { file: doc })).data;
+    const save = () => cs.post('/allocation', { ...saveBody(r), units: saveBody(r).units.map((u, i) => ({ ...u, variant: (r.units[i] as { variant?: string }).variant })) });
+    expect(body(await save()).data).toMatchObject({ units: { created: 2, updated: 0 } });
+    expect(body(await save()).data).toMatchObject({ units: { created: 0, updated: 2, removed: 0 } });
+    const units = body<BoardBody>(await cs.get('')).data.units.filter((u) => u.code === 'DIIT 0275');
+    expect(units.map((u) => [(u as { title?: string }).title, u.groups[0]!.lecturer])).toEqual([
+      ['Desktop Applications Development', 'Pat Coder (FT)'],
+      ['Computerized Accounting', 'Jo Ledger (FT)'],
+    ]);
+  });
+
   it('refuses a save naming a class the upload does not have', async () => {
     const bad = saveBody(review);
     bad.units[0]!.groups[0]!.members = [{ courseKey: 'nope', students: null }];
