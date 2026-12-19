@@ -125,9 +125,10 @@ describe('reading the cells', () => {
     expect(studentsIn('YEAR 3 SEMESTER 1 –Kyalo 0795327617 Students')).toBeNull();
   });
 
-  it('gives hours a week from the credit factor', () => {
+  it('gives every unit the same teaching hours, whatever its credit factor', () => {
     expect(weeklyHoursOf([{ lecture: 30, practical: 30, cf: 3 }])).toBe(3);
-    expect(weeklyHoursOf([{ lecture: 30, practical: 30, cf: 30 }])).toBe(3);
+    expect(weeklyHoursOf([{ lecture: 30, practical: 15, cf: 2 }])).toBe(3);
+    expect(weeklyHoursOf([{ lecture: 45, practical: 15, cf: 3.5 }])).toBe(3);
     expect(weeklyHoursOf([{ lecture: null, practical: null, cf: null }])).toBe(3);
   });
 });

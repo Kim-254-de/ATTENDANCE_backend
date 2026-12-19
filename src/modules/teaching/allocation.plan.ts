@@ -119,17 +119,15 @@ function matchProgramme(name: string, programmes: Programme[]): string | null {
   return byCode.length === 1 ? byCode[0]!.code : null;
 }
 
-/** Hours a week from the credit factor (CF 3.0 is 3 hours), else from L and P over 15 weeks. */
-export function weeklyHoursOf(rows: Array<Pick<DocRow, 'lecture' | 'practical' | 'cf'>>): number {
-  const each = rows.map((r) => {
-    if (r.cf && r.cf >= 1 && r.cf <= 6) return Math.round(r.cf);
-    if (r.lecture !== null || r.practical !== null) return Math.round(((r.lecture ?? 0) + (r.practical ?? 0) / 2) / 15);
-    return 0;
-  }).filter((h) => h >= 1 && h <= 20);
-  if (each.length === 0) return 3;
-  const counts = new Map<number, number>();
-  for (const h of each) counts.set(h, (counts.get(h) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]![0];
+/**
+ * Teaching hours are the same for every unit, whatever its credit factor (user's rule, 2026-12-19):
+ * 3 hours a week. The Generator uses its term's class length for every imported unit anyway; this
+ * keeps the department's own page and downloads saying the same. L, P and CF stay on each group.
+ */
+export const TEACHING_HOURS = 3;
+
+export function weeklyHoursOf(_rows: Array<Pick<DocRow, 'lecture' | 'practical' | 'cf'>>): number {
+  return TEACHING_HOURS;
 }
 
 /** One sitting for up to 3 hours; 4 hours as two of 2; 5-6 in 3-hour classes. */
