@@ -298,3 +298,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** `no_students` and `split_total` moved from `problems` to `notices` (with `no_lecturer`, `no_staff_number`): listed, but `POST /publish` no longer refuses them. User's decision: after an allocation upload the department must be able to publish to the Director.
 - **Why it matters:** the notices heading should say "things to add later", not only lecturers and staff numbers.
 - **Done when:** both January-April 2027 documents publish straight after upload (checked: 200 for both).
+
+### F-21 · Medium · A group's lecturer can be named while the list is published; the Generator takes it in
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/lecturers-later)
+- **What changed:** `PATCH /departments/teaching/groups/:id` with only `{ "lecturerId": … }` is allowed while the teaching list is published (any hours in the body still need it reopened: 409 TEACHING_PUBLISHED). After a publish, and after a group's lecturer changes, Smart Attendance calls the Generator's new `POST /api/integrations/attendance/terms/{id}/lecturers` (best effort, not awaited): the Generator puts the lecturers on its groups and, if the timetable is published, sends SMARTTT a new version with the same days, times and rooms (Generator GAPS F-2).
+- **Why it matters:** the Units tab offers Choose/Change lecturer on a published list, sending only the lecturer.
+- **Done when:** nothing further.
