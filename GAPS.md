@@ -340,3 +340,10 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** no endpoint or field changes. A blank number is still the whole course when the course is in one group of the unit. When the unit has the course in several groups, the groups without a number share what the numbers given leave, evenly (1,000 over 10 groups: 100 each; 129 over 7: 19, 19, 19, 18, 18, 18, 18), or the whole course evenly when the numbers given already cover it. It is worked out from the course's number at the time, so a number typed on the Courses tab after uploading reaches the groups. This applies to the board's `units[].groups[].students`, the `split_total` notice, and what the Generator gets (`groups[].members[].students`, `groups[].students`).
 - **Frontend:** nothing needed. `members[].givenStudents` is still `null` for such a group, so the groups dialog still shows the share as blank; the group's `students` shows the share.
 - **Done when:** departments publish again and the Director imports published departments, so the Generator gets the new numbers.
+
+### F-27 · Medium · Science OPTION headings in allocation documents are read
+- **Raised:** 2026-12-19, backend   **Status:** done (backend branch fix/science-options)
+- **What was wrong:** the allocation reader didn't know BIOLOGY, CHEMISTRY, PHYSICS or AGRICULTURE OPTION headings, nor "PHY"/"AGR" in group combinations ("Group G: MATH/PHY"). Units under those headings went to every group of the class, so B.Ed (Science) groups got every science option and the Generator stopped with "… needs 114 teaching hours; it has 55 free hours".
+- **What changed:** no endpoint or field changes. Those headings and spellings are read (BOTA/ZOOL/BIOL, CHEM and PHYS codes count as BIO, CHEM and PHYS when no heading says), so such a unit goes only to the groups whose combinations take the subject.
+- **Frontend:** nothing needed.
+- **Done when:** the departments concerned upload their documents again and publish; the Director imports published departments.

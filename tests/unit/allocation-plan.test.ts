@@ -296,3 +296,35 @@ describe('a programme name longer than the save takes', () => {
   });
 });
 
+describe('science options', () => {
+  it('gives a BIOLOGY, CHEMISTRY or PHYSICS OPTION unit only to the groups whose combinations take it', () => {
+    const doc = readAllocationBlocks([
+      p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+      row('BACHELOR OF EDUCATION(SCIENCE): Y3S2 N=300 INTAKE: SEP 2024 C:'),
+      row('Group F: BIO/CHEM, BIO/PHY (120)'),
+      row('Group G: MATH/PHY (130)'),
+      row('Group J: MATH/CHEM (140)'),
+      row('COMMON UNITS'),
+      row('EDCI 321', 'Curriculum Studies', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+      row('SPECIALIZATION UNITS'),
+      row('BIOLOGY OPTION'),
+      row('BOTA 322', 'Plant Physiology', '30', '15', '3.0', 'Dr. Liz Botanist', '0700000030'),
+      row('CHEMISTRY OPTION'),
+      row('CHEM 313', 'Organic Chemistry', '30', '15', '3.0', 'Dr. Max Chemist', '0700000031'),
+      row('PHYSICS OPTION'),
+      row('PHYS 326', 'Electronics', '30', '15', '3.0', 'Dr. Ned Physicist', '0700000032'),
+    ]);
+    expect(doc.cohorts[0]!.groups.map((g) => [g.label, g.subjects])).toEqual([
+      ['F', ['BIO', 'CHEM', 'PHYS']], ['G', ['MATH', 'PHYS']], ['J', ['MATH', 'CHEM']],
+    ]);
+    const plan = planAllocation(doc, [], []);
+    const classesOf = (code: string) => {
+      const sub = new Map(plan.courses.map((c) => [c.key, c.subClass]));
+      return plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => sub.get(m.courseKey))).sort();
+    };
+    expect(classesOf('EDCI 321')).toEqual(['F', 'G', 'J']);
+    expect(classesOf('BOTA 322')).toEqual(['F']);
+    expect(classesOf('CHEM 313')).toEqual(['F', 'J']);
+    expect(classesOf('PHYS 326')).toEqual(['F', 'G']);
+  });
+});
