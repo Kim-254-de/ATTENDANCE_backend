@@ -1,6 +1,6 @@
 import type { CourseMode, RoomType } from './teaching.repository.js';
 import { compact } from './teaching.repository.js';
-import { lecturerKey, subjectsOf, type AllocationDocument, type DocCohort, type DocGroup, type DocRow } from './allocation.read.js';
+import { codeSubject, lecturerKey, subjectsOf, type AllocationDocument, type DocCohort, type DocGroup, type DocRow } from './allocation.read.js';
 
 /**
  * What an allocation document means for the department's teaching list: its
@@ -280,8 +280,74 @@ function electivesAsOptions(doc: AllocationDocument): { doc: AllocationDocument;
   return { doc: { ...doc, rows }, electiveStudents };
 }
 
+/**
+ * A class one document lists without its groups, while another document of the upload lists them
+ * (Social Sciences' "GEOG 120 / E" under "B.Ed (Science) Y1S2 N=1800"; Education's document gives
+ * that class's groups and combinations): its rows are read as that class's, so a letter is its
+ * group, and a unit of a subject some of its combinations take (GEOG, HOSC) goes to those only,
+ * not to the whole year. The same holds for a class a document gives only a few groups of, without
+ * numbers. Same programme, year, semester and mode (an ODEL class stays apart).
+ */
+function sharedGroups(doc: AllocationDocument): AllocationDocument {
+  const classKey = (c: DocCohort) => (c.year === null || c.semester === null ? null : `${programmeKey(c.programmeName)}|${c.year}|${c.semester}|${c.mode}`);
+  // The class's groups as the document that gives the most of them lists them.
+  const hosts = new Map<string, DocCohort>();
+  for (const c of doc.cohorts) {
+    const k = classKey(c);
+    if (k && c.groups.length > 0 && c.groups.length > (hosts.get(k)?.groups.length ?? 0)) hosts.set(k, c);
+  }
+  // A class without groups, or with a few of its own and no numbers (Agriculture's "Group A: KISW/HMSC",
+  // "Group B: HMSC/RELI": the Home Science groups of a year Education lists whole).
+  const partial = (c: DocCohort, host: DocCohort) =>
+    c.groups.length === 0 || (c.groups.length < host.groups.length && c.groups.every((g) => g.students === null));
+  const hostOf = new Map<string, DocCohort>();
+  for (const c of doc.cohorts) {
+    const k = classKey(c);
+    const host = k ? hosts.get(k) : undefined;
+    if (host && host !== c && partial(c, host)) hostOf.set(c.id, host);
+  }
+  if (hostOf.size === 0) return doc;
+  const rows = doc.rows.map((r): DocRow => {
+    const host = hostOf.get(r.cohortId);
+    if (!host) return r;
+    let { part, subject } = r;
+    if (part === 'common' && !r.groupOf) {
+      const s = codeSubject(r.code);
+      const taking = s ? host.groups.filter((g) => g.subjects.includes(s)).length : 0;
+      if (s && taking > 0 && taking < host.groups.length) {
+        part = 'option';
+        subject = s;
+      }
+    }
+    return { ...r, cohortId: host.id, part, subject, track: part === 'option' ? r.track : null };
+  });
+  return { ...doc, cohorts: doc.cohorts.filter((c) => !hostOf.has(c.id)), rows };
+}
+
+/**
+ * A row that only says another department teaches a unit ("BOTA 121 | DDNR": a department's code
+ * for its lecturer, no group) while the same unit (same code and title) is listed group by group
+ * for that class: the groups are the classes, the row is left out.
+ */
+function withoutPointers(doc: AllocationDocument): AllocationDocument {
+  const classOf = new Map(doc.cohorts.map((c) => [c.id, `${programmeKey(c.programmeName)}|${c.year}|${c.semester}|${c.mode}`]));
+  const grouped = doc.rows.filter((r) => r.group || r.groupOf);
+  const isPointer = (r: DocRow) => !r.lecturer && r.lecturerNote.trim() !== '' && !r.group && !r.groupOf
+    && grouped.some((o) => compact(o.code) === compact(r.code) && sameTitle(o.title, r.title) && classOf.get(o.cohortId) === classOf.get(r.cohortId));
+  const pointers = doc.rows.filter(isPointer);
+  if (pointers.length === 0) return doc;
+  return {
+    ...doc,
+    rows: doc.rows.filter((r) => !pointers.includes(r)),
+    skipped: [...doc.skipped, ...pointers.map((r) => ({
+      line: r.line, code: r.code, title: r.title,
+      why: `It only names who teaches it (${r.lecturerNote.trim()}); the unit is listed group by group for the class.`,
+    }))],
+  };
+}
+
 export function planAllocation(read: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
-  const { doc, electiveStudents } = electivesAsOptions(read);
+  const { doc, electiveStudents } = electivesAsOptions(withoutPointers(sharedGroups(read)));
   const warnings: PlanWarning[] = [];
   const cohorts = new Map(doc.cohorts.map((c) => [c.id, c]));
 

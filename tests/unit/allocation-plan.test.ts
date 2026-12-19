@@ -592,3 +592,60 @@ describe('one code, its titles spelt two ways', () => {
     expect(['LISK 101', 'COSC 371'].map(unitsOf)).toEqual([2, 2]);
   });
 });
+
+describe('a class read with the groups another document gives it', () => {
+  // Education lists the year's groups; Social Sciences and Agriculture list their units for the year
+  // without them (or with a few of their own, no numbers), and one row only says who teaches a unit.
+  const education = readAllocationBlocks([
+    p('DEPARTMENT OF EDUCATIONAL FOUNDATIONS, PSYCHOLOGY AND ECDE'),
+    row('BACHELOR OF EDUCATION(ARTS): Y1S2 N=600 INTAKE: SEP 2025 C:'),
+    row('Group C1: GEO/HIST (200)'),
+    row('Group D1: KISW/HMSC (150)'),
+    row('Group M: KISW/RELI (250)'),
+    row('COMMON UNITS'),
+    HEAD,
+    row('EDFO 112 / Group C1', 'Sociology of Education', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('BOTA 121', 'Plant Anatomy', '30', '15', '3.0', 'DDNR', ''),
+    row('BOTA 121 / Group C1', 'Plant Anatomy', '30', '15', '3.0', 'Dr. Mel Botanist (FT)', '0700000040'),
+    row('BOTA 111', 'General Botany', '30', '15', '3.0', 'DDNR', ''),
+    row('BOTA 111 / Group C1', 'General Genetics', '30', '15', '3.0', 'Dr. Mel Botanist (FT)', '0700000040'),
+  ]);
+  const social = readAllocationBlocks([
+    p('DEPARTMENT OF SOCIAL SCIENCES'),
+    row('BACHELOR OF EDUCATION(ARTS): Y1S2 N=2000 INTAKE: SEP 2025 C:'),
+    HEAD,
+    row('GEOG 120 / E', 'Introduction to Human Geography', '30', '15', '3.0', 'Mr. Steve Mapper (PT)', '0700000041'),
+  ]);
+  const agriculture = readAllocationBlocks([
+    p('DEPARTMENT OF DRYLAND AGRICULTURE AND NATURAL RESOURCES'),
+    row('BACHELOR OF EDUCATION(ARTS): Y1S2 N=2000 INTAKE: SEP 2025 C:'),
+    row('Group A: KISW/HMSC'),
+    row('HOME SCIENCE OPTION'),
+    HEAD,
+    row('HOSC 142 / A', 'Introduction to Fibre and Textiles', '30', '15', '3.0', 'Ms. Cherry Tailor (PT)', '0700000042'),
+  ]);
+  const plan = planAllocation(combineAllocations([
+    { name: 'education', doc: education }, { name: 'social', doc: social }, { name: 'agriculture', doc: agriculture },
+  ]), [], []);
+  const classes = (code: string, title?: string) => plan.units.filter((u) => u.code === code && (!title || u.title === title))
+    .flatMap((u) => u.groups.map((g) => g.members.map((m) => label(plan, m.courseKey)).sort()));
+
+  it('gives a subject\'s unit to the combinations taking the subject, not the whole year', () => {
+    expect(classes('GEOG 120')).toEqual([['BED.GEOG/HIST Y1S2 (C1)']]);
+    expect(classes('HOSC 142')).toEqual([['BED.KISW/HMSC Y1S2 (D1)']]);
+  });
+
+  it('makes no class of the year as a whole', () => {
+    expect(plan.courses.map((c) => c.subClass).sort()).toEqual(['C1', 'D1', 'M']);
+  });
+
+  it('leaves out a row that only names the department teaching a unit listed group by group', () => {
+    expect(classes('BOTA 121')).toEqual([['BED.GEOG/HIST Y1S2 (C1)']]);
+    expect(plan.skipped.map((s) => s.code)).toContain('BOTA 121');
+  });
+
+  it('keeps such a row when its title is another unit of the code', () => {
+    expect(classes('BOTA 111', 'General Botany')).toHaveLength(1);
+    expect(classes('BOTA 111', 'General Genetics')).toEqual([['BED.GEOG/HIST Y1S2 (C1)']]);
+  });
+});
