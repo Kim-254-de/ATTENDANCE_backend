@@ -444,7 +444,7 @@ describe('the uploaded exam list', () => {
       const id = saved.papers.find((p) => p.codes === 'GEOL 210')!.id;
       await math.put(`/exam-papers/${id}/rows`, { rows: [{ programme: 'GEOL', year: 2, semester: 1, stream: '', students: 41 }] });
 
-      smarttt.units['GEOL 210']!.rows = [row('BSC.GEOL', 2, 0), row('BSC.CHEM', 2, 0), row('GEOL.X', 2, 0)];
+      smarttt.units['GEOL 210'].rows = [row('BSC.GEOL', 2, 0), row('BSC.CHEM', 2, 0), row('GEOL.X', 2, 0)];
       const paper = body<Board>(await math.post('/exam-papers/recount')).data.papers.find((p) => p.id === id)!;
       expect(paper.students).toBe(41);
       expect(paper.rows.map((x) => [x.programme, x.students, x.edited])).toEqual([
@@ -457,7 +457,7 @@ describe('the uploaded exam list', () => {
       const saved = body<{ board: Board }>(await math.post('/exam-list', { papers: [{ codes: ['GEOL 220'], title: 'Maps', sitting: 'regular' }] })).data.board;
       const id = saved.papers.find((p) => p.codes === 'GEOL 220')!.id;
       await math.put(`/exam-papers/${id}/rows`, { rows: [{ programme: 'GEOL', year: 2, semester: 1, stream: '', students: 41 }] });
-      smarttt.units['GEOL 220']!.rows = [row('BSC.GEOL', 2, 30)];
+      smarttt.units['GEOL 220'].rows = [row('BSC.GEOL', 2, 30)];
       const paper = body<Board>(await math.post('/exam-papers/recount')).data.papers.find((p) => p.id === id)!;
       expect(paper.rows.map((x) => [x.programme, x.students])).toEqual([['BSC.GEOL', 30]]);
     });

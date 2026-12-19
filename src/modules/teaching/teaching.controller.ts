@@ -155,7 +155,8 @@ export async function saveAllocation(req: Request, res: Response): Promise<void>
 
 /** DELETE /departments/teaching/allocation[?lecturers=1]: the department's teaching list for the term removed (units, groups, classes). */
 export async function removeAllocation(req: Request, res: Response): Promise<void> {
-  const lecturers = ['1', 'true', 'yes'].includes(String(req.query['lecturers'] ?? '').toLowerCase());
+  const raw = req.query['lecturers'];
+  const lecturers = typeof raw === 'string' && ['1', 'true', 'yes'].includes(raw.toLowerCase());
   sendSuccess(res, await allocation.removeAllocation(await ctx(req), { lecturers }));
 }
 

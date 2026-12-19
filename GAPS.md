@@ -304,3 +304,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** `PATCH /departments/teaching/groups/:id` with only `{ "lecturerId": … }` is allowed while the teaching list is published (any hours in the body still need it reopened: 409 TEACHING_PUBLISHED). After a publish, and after a group's lecturer changes, Smart Attendance calls the Generator's new `POST /api/integrations/attendance/terms/{id}/lecturers` (best effort, not awaited): the Generator puts the lecturers on its groups and, if the timetable is published, sends SMARTTT a new version with the same days, times and rooms (Generator GAPS F-2).
 - **Why it matters:** the Units tab offers Choose/Change lecturer on a published list, sending only the lecturer.
 - **Done when:** nothing further.
+
+### F-22 · Low · Teaching hours don't come from the credit factor
+- **Raised:** 2026-12-19, backend   **Status:** done (no frontend change needed)
+- **What changed:** an uploaded allocation's units are all 3 hours a week in one class (`weeklyHours` 3, `classLength` 3), whatever their CF (user's rule: teaching hours are the same for every unit). L, P and CF stay on each group as before. The Generator also uses its term's class length for every imported unit (Generator GAPS F-4).
+- **Why it matters:** nothing to build; the Units tab shows 3 h for uploaded units.
+- **Done when:** nothing further.
