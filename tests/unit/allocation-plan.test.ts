@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentBlock } from '../../src/modules/teaching/exam-list.read.js';
-import { codeCell, lecturerOf, methodsSubject, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
+import { codeCell, electiveChoice, lecturerOf, methodsSubject, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
 import { fitProgramme, planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
 
 /**
@@ -457,5 +457,53 @@ describe('options as their own classes', () => {
     expect(of('MATH 305')).toEqual(['BED.MATH/PHYS (G PURE)']);
     expect(of('GERM 332')).toEqual(['BACHELOR OF EDUCATION (SCIENCE) (GERM)']);
     expect(of('EDCI 322')).toEqual(['BED.BIO/CHEM (J)', 'BED.MATH/PHYS (G APP)', 'BED.MATH/PHYS (G PURE)']);
+  });
+});
+
+describe('electives as classes of their own', () => {
+  it('reads how many of a list a student takes', () => {
+    expect(electiveChoice('ELECTIVE COURSES B (ANY ONE) Y1S2')).toBe(1);
+    expect(electiveChoice('Students to select any two from the following')).toBe(2);
+    expect(electiveChoice('Elective courses: Candidate to choose at least two courses')).toBe(2);
+    expect(electiveChoice('ELECTIVES (Choose 1)')).toBe(1);
+    expect(electiveChoice('ELECTIVES')).toBe(1);
+  });
+
+  // PGDE Y1S2 as Education lists it: core units, then the electives a student picks two of.
+  const doc = readAllocationBlocks([
+    p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+    row('POSTGRADUATE DIPLOMA IN EDUCATION Y1S2 N=(5) Intake MAY 2026'),
+    row('PGDE 732', 'Legal and Policy Issues in Education', '45', '0', '3', 'Dr. Eve Teacher (FT)', '0700000014'),
+    row('PGDE 743', 'Research Methods in Education', '45', '0', '3', 'Dr. Eve Teacher (FT)', '0700000014'),
+    row('GROUP II ELECTIVES'),
+    row('Students to select any two from the following'),
+    row('PGDE 724', 'Teacher Education', '45', '0', '3', '', ''),
+    row('PGDE 714', 'Adult Education', '45', '0', '3', '', ''),
+    row('PGDE 745', 'Early Childhood Development Education', '45', '0', '3', '', ''),
+    row('PGDE 746', 'Special Education', '45', '0', '3', '', ''),
+    row('History, Comparative and International Education (core courses)'),
+    row('PGDE 744', 'Measurement and Evaluation', '45', '0', '3', 'Dr. Eve Teacher (FT)', '0700000014'),
+  ]);
+  const plan = planAllocation(doc, [], []);
+  const name = new Map(plan.courses.map((c) => [c.key, c.subClass]));
+  const membersOf = (code: string) =>
+    plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => `${name.get(m.courseKey) || 'class'}=${m.students ?? 'all'}`)).sort();
+
+  it('marks the list, with how many a student takes, and ends it at the core again', () => {
+    expect(doc.rows.map((r) => [r.code, r.elective])).toEqual([
+      ['PGDE 732', null], ['PGDE 743', null],
+      ['PGDE 724', { block: 1, choose: 2 }], ['PGDE 714', { block: 1, choose: 2 }],
+      ['PGDE 745', { block: 1, choose: 2 }], ['PGDE 746', { block: 1, choose: 2 }],
+      ['PGDE 744', null],
+    ]);
+  });
+
+  it('makes each elective a class: its share of the class, kept free for the core', () => {
+    // 5 students taking 2 of 4: about 3 in each.
+    expect(plan.courses.map((c) => [c.subClass, c.students])).toEqual([
+      ['', 5], ['PGDE724', 3], ['PGDE714', 3], ['PGDE745', 3], ['PGDE746', 3],
+    ]);
+    expect(membersOf('PGDE 724')).toEqual(['PGDE724=all']);
+    expect(membersOf('PGDE 744')).toEqual(['PGDE714=0', 'PGDE724=0', 'PGDE745=0', 'PGDE746=0', 'class=all']);
   });
 });

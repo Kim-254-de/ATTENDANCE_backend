@@ -370,3 +370,10 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **Frontend:** the Units tab's groups dialog turns an empty or 0 share into `null` (`Number(...) || null`, UnitsTab.tsx), so editing such a unit's groups makes the option course a whole member again: please keep 0 as 0. The review's share inputs have `min={1}`.
 - **Done when:** the frontend keeps 0; departments upload again and publish; the Director imports.
 - **Reply (2026-12-19, backend):** frontend fixed in ATTENDANCE_fronted af97e1c (groups dialog keeps 0 as 0; share inputs accept 0).
+
+### F-30 · Medium · Electives of a class without groups are classes of their own
+- **Raised:** 2026-12-19, backend   **Status:** done (backend branch feature/elective-classes)
+- **Why:** the Director's run stopped on 22 postgraduate classes (evening copy, 32 free hours): every elective of a list ("ELECTIVE COURSES B (ANY ONE)": 13 units) was counted as every student's.
+- **What changed (allocation upload):** in a class without groups, each unit under an elective heading ("ELECTIVES", "select any two", "choose at least two") is a course of its own, like an option (F-29): sub-class the unit's code (`EDSS853`, `PGDE724`), students the class's share (class × how many a student takes ÷ the list's units, rounded up), and the class's core units keep it free with 0 students. A "(core courses)" heading ends the list. Electives may then share a time with each other but never with the core. Classes with groups, and electives under an option, keep their electives as before.
+- **Frontend:** the review and the Courses tab show more classes for such programmes (one per elective). Nothing in the API changed.
+- **Done when:** departments upload again and publish; the Director imports.
