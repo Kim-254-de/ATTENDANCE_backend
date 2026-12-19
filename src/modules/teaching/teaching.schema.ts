@@ -141,14 +141,14 @@ export const allocationSaveSchema = z
       // 0: not given yet; the department adds it before publishing.
       students: z.number().int().min(0).max(5000),
       mode: z.enum(['regular', 'odel', 'weekend', 'evening', 'school_based', 'part_time']),
-    }).strict()).min(1).max(2000),
+    }).strict()).min(1).max(5000),
     lecturers: z.array(z.object({
       key: z.string().min(1).max(255),
       title: z.string().trim().max(30),
       fullName: z.string().trim().min(1).max(255),
       employmentType: z.enum(['full_time', 'part_time']),
       phone: z.string().trim().max(40),
-    }).strict()).max(2000),
+    }).strict()).max(5000),
     units: z.array(z.object({
       code: z.string().trim().min(2).max(64),
       variant: z.string().trim().max(40).optional(),
@@ -165,7 +165,7 @@ export const allocationSaveSchema = z
         cfHours: hoursValue,
         members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(1).max(5000).nullable() }).strict()).min(1).max(200),
       }).passthrough()).min(1).max(200),
-    }).passthrough()).min(1).max(1500),
+    }).passthrough()).min(1).max(5000),
   })
   .passthrough();
 export type AllocationSaveBody = z.infer<typeof allocationSaveSchema>;
@@ -179,7 +179,7 @@ export const removeAllocationQuerySchema = z
  * POST /allocation/read: the department's allocation documents (.docx, base64), read together
  * as one allocation. `file` alone is one document, as the page sent it before several could be.
  */
-export const MAX_ALLOCATION_FILES = 10;
+export const MAX_ALLOCATION_FILES = 20;
 export const allocationFilesSchema = z.union([
   z.object({
     files: z.array(z.object({

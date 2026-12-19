@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentBlock } from '../../src/modules/teaching/exam-list.read.js';
 import { codeCell, lecturerOf, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
-import { planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
+import { fitProgramme, planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
 
 /**
  * A department's course allocation read and planned, in the shapes of the
@@ -283,6 +283,16 @@ describe('a programme heading with its students but no year', () => {
     expect(classes).toContainEqual(['MASTER OF ARTS IN RELIGION', null, null, 7, ['RELI 811']]);
     expect(classes).toContainEqual(['MASTERS IN INFORMATION TECHNOLOGY', 1, 1, 2, ['INFT 811']]);
     expect(classes).toHaveLength(4);
+  });
+});
+
+describe('a programme name longer than the save takes', () => {
+  it('keeps the words in brackets at its end, which tell two classes apart', () => {
+    const upgrading = fitProgramme('BACHELOR OF SCIENCE IN HEALTH RECORDS AND INFORMATION MANAGEMENT (UPGRADING)');
+    expect(upgrading).toBe('BACHELOR OF SCIENCE IN HEALTH RECORDS (UPGRADING)');
+    expect(upgrading.length).toBeLessThanOrEqual(64);
+    expect(fitProgramme('BACHELOR OF SCIENCE IN HEALTH RECORDS AND INFORMATION MANAGEMENT')).toBe('BACHELOR OF SCIENCE IN HEALTH RECORDS AND INFORMATION MANAGEMENT');
+    expect(fitProgramme('X'.repeat(80))).toHaveLength(64);
   });
 });
 

@@ -322,3 +322,14 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** the reader took a programme heading that gives its students but no year ("BACHELOR OF SCIENCE (PHYSICS, MATHEMATICS, CHEMISTRY) GSS (4 STUDENTS)") as a class of its own, so the year heading under it ("YEAR 4 SEMESTER 2 CORE COURSES") became a class with an empty `programmeName`. The save's `courses[].programme` must be 1–64 letters, so the whole save was refused (400 VALIDATION_FAILED): 17 classes in DBSC's JAN-APR 2027 document. Now such a heading names the year heading after it, with its number of students, and is only a class of its own when unit rows follow it directly. No API change.
 - **Frontend:** the upload dialog no longer sends a class with no programme (or one over 64 letters): it marks the Programme cell red, says which classes need one, and names a nameless row by its document heading.
 - **Done when:** nothing further.
+
+### F-25 · High · Saving a whole faculty's allocation (all documents) was refused or too slow
+- **Raised:** 2026-12-19, backend   **Status:** done (backend + frontend branch fix/allocation-save-limits)
+- **What changed:**
+  - `POST /departments/teaching/allocation` takes up to 5,000 units, courses and lecturers (was 1,500 units, 2,000 courses and lecturers). The 11 JAN-APR 2027 documents together are 1,666 units, 452 classes and 496 lecturers: the save was refused with 400 "The submitted details are not valid." (`units`: at most 1500).
+  - `POST /departments/teaching/allocation/read` takes up to 20 documents (was 10). The frontend's `MAX_ALLOCATION_FILES` is 20 too.
+  - The save no longer loads the whole term again for each class, unit and group: 1,666 units went from 170 s to 12 s on a local database.
+  - Two classes of one upload that would be one class (same programme, year, semester and group) are refused up front with 400 "<PROGRAMME> Y1S1 is in the upload twice: give one of them another group or year." (was 409 TEACHING_TAKEN "… is already on your list.").
+  - Programme names over 64 letters keep their closing words in brackets ("… HEALTH RECORDS (UPGRADING)"), which told two classes apart and were cut off.
+- **Frontend:** the upload dialog marks such twin classes in the Group column and doesn't send the save. nginx waits 300 s for the API (was 60 s) for a large save over KENET.
+- **Done when:** nothing further.

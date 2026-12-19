@@ -544,19 +544,29 @@ function ownCourse(data: TermData, ctx: Ctx, courseId: string): CourseRow {
   return course;
 }
 
-export async function createCourseIn(client: PoolClient, ctx: Ctx, input: CourseInput): Promise<CourseDto> {
-  const data = await repo.loadTerm(ctx.term.id, [], client);
+/**
+ * Adds a course to the department's list.
+ * `term`: a snapshot of the term a caller writing many rows in one go keeps (the allocation save),
+ * read instead of loading the term again for each row, and kept up to date with this change.
+ */
+export async function createCourseIn(client: PoolClient, ctx: Ctx, input: CourseInput, term?: TermData): Promise<CourseDto> {
+  const data = term ?? await repo.loadTerm(ctx.term.id, [], client);
   const v = courseValues(data, ctx, null, input, null);
   const id = await repo.insertCourse(client, ctx.term.id, ctx.department.id, v);
+  const row: CourseRow = { id, departmentId: ctx.department.id, departmentCode: compact(ctx.department.code), ...v };
+  term?.courses.push(row);
   return courseDto({ id, departmentId: ctx.department.id, departmentCode: ctx.department.code, ...v });
 }
 
-export async function updateCourseIn(client: PoolClient, ctx: Ctx, courseId: string, input: CourseInput): Promise<{ before: CourseDto; after: CourseDto }> {
-  const data = await repo.loadTerm(ctx.term.id, [], client);
+/** Changes one of the department's courses. `term`: as for createCourseIn. */
+export async function updateCourseIn(client: PoolClient, ctx: Ctx, courseId: string, input: CourseInput, term?: TermData): Promise<{ before: CourseDto; after: CourseDto }> {
+  const data = term ?? await repo.loadTerm(ctx.term.id, [], client);
   const course = ownCourse(data, ctx, courseId);
   const v = courseValues(data, ctx, course, input, course.id);
   await repo.updateCourse(client, course.id, v);
-  return { before: courseDto(course), after: courseDto({ ...course, ...v }) };
+  const before = courseDto(course);
+  if (term) Object.assign(course, v);
+  return { before, after: courseDto({ ...course, ...v }) };
 }
 
 export async function createCourse(ctx: Ctx, input: CourseInput): Promise<CourseDto> {
@@ -636,22 +646,30 @@ function unitValues(data: TermData, ctx: Ctx, current: UnitRow | null, input: Un
   return { code, codeKey, title, weeklyHours, classLength, roomType };
 }
 
-/** A new unit is one whole class of all the courses taking it, until the department splits it. */
-export async function createUnitIn(client: PoolClient, ctx: Ctx, input: UnitInput): Promise<{ id: string; code: string }> {
-  const data = await repo.loadTerm(ctx.term.id, [], client);
+/**
+ * A new unit is one whole class of all the courses taking it, until the department splits it.
+ * `term`: a snapshot of the term a caller writing many rows in one go keeps (the allocation save),
+ * read instead of loading the term again for each row, and kept up to date with this change.
+ */
+export async function createUnitIn(client: PoolClient, ctx: Ctx, input: UnitInput, term?: TermData): Promise<{ id: string; code: string }> {
+  const data = term ?? await repo.loadTerm(ctx.term.id, [], client);
   const courseIds = termCourseIds(data, input.courseIds ?? []);
   if (courseIds.length === 0) throw invalid('Choose the courses that take the unit.');
   const v = unitValues(data, ctx, null, input);
   const id = await repo.insertUnit(client, ctx.term.id, ctx.department.id, v, ctx.actor);
   await repo.setUnitCourses(client, id, courseIds);
-  await repo.replaceGroups(client, id, [
-    { label: '', lecturerId: null, lectureHours: null, practicalHours: null, cfHours: null, members: courseIds.map((courseId) => ({ courseId, students: null })) },
-  ]);
+  const whole = { label: '', lecturerId: null, lectureHours: null, practicalHours: null, cfHours: null, members: courseIds.map((courseId) => ({ courseId, students: null })) };
+  await repo.replaceGroups(client, id, [whole]);
+  term?.units.push({
+    id, departmentId: ctx.department.id, departmentCode: compact(ctx.department.code), ...v,
+    publishedSignature: null, enteredByName: '', courseIds, groups: [{ id: '', lecturerNote: '', ...whole }],
+  });
   return { id, code: v.code };
 }
 
-export async function updateUnitIn(client: PoolClient, ctx: Ctx, unitId: string, input: UnitInput): Promise<{ before: unknown; after: unknown }> {
-  const data = await repo.loadTerm(ctx.term.id, [], client);
+/** Changes one of the department's units. `term`: as for createUnitIn. */
+export async function updateUnitIn(client: PoolClient, ctx: Ctx, unitId: string, input: UnitInput, term?: TermData): Promise<{ before: unknown; after: unknown }> {
+  const data = term ?? await repo.loadTerm(ctx.term.id, [], client);
   const unit = ownUnit(data, ctx, unitId);
   const courseIds = input.courseIds?.length ? termCourseIds(data, input.courseIds) : null;
   const v = unitValues(data, ctx, unit, input);
@@ -667,12 +685,15 @@ export async function updateUnitIn(client: PoolClient, ctx: Ctx, unitId: string,
         members.push(...courseIds.filter((id) => !have.has(id)).map((courseId) => ({ courseId, students: null })));
       }
       await repo.setMembers(client, g.id, members);
+      if (term) g.members = members;
     }
   }
   const audit = (u: { code: string; title: string; weeklyHours: number; classLength: number; roomType: string }, courses: string[]) => ({
     code: u.code, title: u.title, weeklyHours: u.weeklyHours, classLength: u.classLength, roomType: u.roomType, courses: [...courses].sort(),
   });
-  return { before: audit(unit, unit.courseIds), after: audit(v, courseIds ?? unit.courseIds) };
+  const result = { before: audit(unit, unit.courseIds), after: audit(v, courseIds ?? unit.courseIds) };
+  if (term) Object.assign(unit, v, courseIds ? { courseIds } : {});
+  return result;
 }
 
 export async function createUnit(ctx: Ctx, input: UnitInput): Promise<{ id: string; code: string }> {
@@ -709,9 +730,9 @@ export interface GroupInput {
   cfHours?: number | null;
 }
 
-async function lecturerFor(client: PoolClient, ctx: Ctx, lecturerId: string | null | undefined): Promise<string | null> {
+async function lecturerFor(client: PoolClient, ctx: Ctx, lecturerId: string | null | undefined, term?: TermData): Promise<string | null> {
   if (!lecturerId) return null;
-  const lecturer = await repo.findLecturer(lecturerId, client);
+  const lecturer = term?.lecturers.get(lecturerId) ?? await repo.findLecturer(lecturerId, client);
   if (!lecturer) throw AppError.notFound('No such lecturer.');
   if (lecturer.departmentId !== ctx.department.id) throw AppError.forbidden("That lecturer is on another department's list.");
   if (!lecturer.active) throw invalid(`${lecturer.fullName} is marked inactive.`);
@@ -724,8 +745,8 @@ async function lecturerFor(client: PoolClient, ctx: Ctx, lecturerId: string | nu
  * gives each group's share of its students. A group kept by label keeps its
  * lecturer and hours unless new ones are given.
  */
-export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, groups: GroupInput[]): Promise<{ before: unknown; after: unknown }> {
-  const data = await repo.loadTerm(ctx.term.id, [], client);
+export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, groups: GroupInput[], term?: TermData): Promise<{ before: unknown; after: unknown }> {
+  const data = term ?? await repo.loadTerm(ctx.term.id, [], client);
   const unit = ownUnit(data, ctx, unitId);
   if (groups.length === 0) throw invalid('A unit needs at least one group.');
   const courses = new Map(data.courses.map((c) => [c.id, c]));
@@ -756,7 +777,7 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
     const kept = existing.get(label);
     values.push({
       label,
-      lecturerId: 'lecturerId' in g ? await lecturerFor(client, ctx, g.lecturerId) : (kept?.lecturerId ?? null),
+      lecturerId: 'lecturerId' in g ? await lecturerFor(client, ctx, g.lecturerId, term) : (kept?.lecturerId ?? null),
       ...(g.lecturerNote !== undefined ? { lecturerNote: g.lecturerNote.trim().slice(0, 80) } : {}),
       lectureHours: g.lectureHours !== undefined ? g.lectureHours : (kept?.lectureHours ?? null),
       practicalHours: g.practicalHours !== undefined ? g.practicalHours : (kept?.practicalHours ?? null),
@@ -766,7 +787,10 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
   }
   await repo.replaceGroups(client, unit.id, values);
   await repo.touchUnit(client, unit.id, ctx.actor);
-  return { before: unit.groups.map((g) => ({ label: g.label, lecturerId: g.lecturerId, members: g.members })), after: values };
+  const before = unit.groups.map((g) => ({ label: g.label, lecturerId: g.lecturerId, members: g.members }));
+  // A snapshot's groups have no ids: nothing that keeps one looks a group up by id.
+  if (term) unit.groups = values.map((g) => ({ id: '', lecturerNote: '', ...g }));
+  return { before, after: values };
 }
 
 export async function setGroups(ctx: Ctx, unitId: string, groups: GroupInput[]): Promise<{ id: string; groups: number }> {
