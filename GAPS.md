@@ -357,3 +357,16 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
   - Why: a group of ten combinations was one class, so the Generator kept it free for every option of every combination (132 hours a week).
 - **Frontend:** the review and Courses tab show more courses (one per combination). Nothing else needed.
 - **Done when:** Education (and departments listing B.Ed groups with combinations) upload again and publish; the Director imports published departments.
+
+### F-29 · High · Options are classes of their own; Mathematics tracks; a group member may have 0 students
+- **Raised:** 2026-12-19, backend   **Status:** done (backend branch feature/option-classes)
+- **What changed (allocation upload):** an option is taken only by its own students, never by every group (user's rule, 2026-12-19: only common units go to every group).
+  - A class without groups (B.A. Y3S2, PGDE, an ODEL class) gets a course per option: sub-class the subject (`ENGL`, `HIST`, `ODEL ENGL`), students from its heading ("ENGLISH OPTION 40") or an even share of the class.
+  - In a class with combination groups, an option no combination takes (German, when no group line lists it) is a course of its own the same way.
+  - Mathematics tracks ("APPLIED OPTION", "PURE OPTION", "STATISTICS", "MATHEMATICS OPTION/APPLIED") are courses of their own: `MATH APP`, `MATH STAT` for a class without groups; `G APP`, `G PURE` for each combination with Mathematics.
+  - A subject's name alone under an option ("KISWAHILI 58", "HISTORY Y4S2 40") is the next option, not a new programme. Economics and Sociology options are known; a methods unit of a subject the reader doesn't know ("Arts and Craft Subject Methods") goes to its own option.
+  - A class's common units take the class with its number and each option course with **0 students**: kept free, not counted twice.
+- **API:** `members[].students` may now be **0** in `PUT /departments/teaching/units/:id/groups` and `POST /departments/teaching/allocation` (was 1 to 5000; migration 047). 0 means "kept free while this group meets, students counted elsewhere". `split_total` is not raised for a course whose members are all 0.
+- **Frontend:** the Units tab's groups dialog turns an empty or 0 share into `null` (`Number(...) || null`, UnitsTab.tsx), so editing such a unit's groups makes the option course a whole member again: please keep 0 as 0. The review's share inputs have `min={1}`.
+- **Done when:** the frontend keeps 0; departments upload again and publish; the Director imports.
+- **Reply (2026-12-19, backend):** frontend fixed in ATTENDANCE_fronted af97e1c (groups dialog keeps 0 as 0; share inputs accept 0).

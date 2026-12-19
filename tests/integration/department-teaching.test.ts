@@ -218,6 +218,26 @@ describe('a department enters, publishes and the Generator reads it', () => {
     expect(b.problems).toEqual([]);
   });
 
+  it('keeps a class free in a group with 0 students, counting none of them', async () => {
+    // y2 sits with y1's class at that time, its students counted elsewhere (an option class of the
+    // class taking a common unit).
+    const saved = await cs.put(`/units/${unitId}/groups`, {
+      groups: [{ label: '', members: [{ courseId: y1 }, { courseId: y2, students: 0 }] }],
+    });
+    expect(saved.status).toBe(200);
+    const b = body<BoardBody>(await cs.get('')).data;
+    expect(b.units[0]!.groups.map((g) => g.students)).toEqual([100]);
+    expect(b.notices.map((p) => p.code)).not.toContain('split_total');
+    // As the tests after this one expect it.
+    const back = await cs.put(`/units/${unitId}/groups`, {
+      groups: [
+        { label: 'GR A', members: [{ courseId: y1, students: 60 }], lecturerId: peter },
+        { label: 'GR B', members: [{ courseId: y1, students: 40 }, { courseId: y2 }], lecturerId: jane },
+      ],
+    });
+    expect(back.status).toBe(200);
+  });
+
   it('counts a lecturer\'s hours across departments', async () => {
     // Education services Computer Science's first years with Peter: the same staff number on its
     // own list, where it caps him at 4 hours. With Computer Science's 3 that is 5.
