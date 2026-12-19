@@ -146,13 +146,33 @@ export function weeklyHoursOf(_rows: Array<Pick<DocRow, 'lecture' | 'practical' 
 /** One sitting for up to 3 hours; 4 hours as two of 2; 5-6 in 3-hour classes. */
 export const classLengthOf = (weekly: number): number => (weekly <= 3 ? weekly : weekly === 4 ? 2 : 3);
 
-const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).filter((w) => w.length > 2 && w !== 'and' && w !== 'the'));
-/** "System analysis and design" and "Systems Analysis and Design" are one title; "Computer Graphics" and "E-Commerce" aren't. */
+const words = (title: string) => new Set(title.toLowerCase().replace(/isation/g, 'ization').split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).filter((w) => w.length > 2 && w !== 'and' && w !== 'the'));
+/**
+ * One word spelt two ways: "development" / "developmental", "geometric" / "geometrical", "hadith" /
+ * "hadithi" (one the other's start, 5 letters at least), or a letter apart ("principle" / "principal").
+ */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short.length >= 5 && long.startsWith(short) && long.length - short.length <= 3) return true;
+  if (short.length < 6 || long.length - short.length > 1) return false;
+  let i = 0;
+  while (i < short.length && short[i] === long[i]) i++;
+  const rest = (n: number) => short.slice(i + n) === long.slice(i + 1);
+  return short.length === long.length ? short.slice(i + 1) === long.slice(i + 1) : rest(0);
+}
+/**
+ * "System analysis and design" and "Systems Analysis and Design" are one title, as are spellings of
+ * one ("Development Psychology", "Developmental Psychology"; "Macro-economics", "Macroeconomics");
+ * "Computer Graphics" and "E-Commerce" aren't, nor "Life Skills" and "Communication Skills": the
+ * university gives one code to two units.
+ */
 function sameTitle(a: string, b: string): boolean {
-  const x = words(a);
-  const y = words(b);
-  const both = [...x].filter((w) => y.has(w)).length;
-  return both / Math.max(1, Math.min(x.size, y.size)) >= 0.6;
+  if (a.toLowerCase().replace(/[^a-z]/g, '') === b.toLowerCase().replace(/[^a-z]/g, '')) return true;
+  const x = [...words(a)];
+  const y = [...words(b)];
+  const both = x.filter((w) => y.some((v) => sameWord(w, v))).length;
+  return both / Math.max(1, Math.min(x.length, y.length)) >= 0.6;
 }
 
 interface Candidate {
@@ -550,7 +570,39 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
     into.shared ||= from.shared;
   };
   const kept: Candidate[] = [];
+  // The same students under another heading (two departments' documents both list Education's
+  // "EDFO 112 / Group F1"; one class read from two headings): the class one group, listed once.
+  // Each kept group stands for one listing of each other heading, so a class's own groups A and B
+  // stay two, matched one for one with the other heading's two.
+  // Same students: the same classes, or, under the same group name, classes in common (one
+  // document's group N has three combinations, the other's four).
+  const sameClass = (k: Candidate, cand: Candidate) => {
+    if (k.unit !== cand.unit || k.cohorts.has(cand.cohortId) || k.members.length === 0) return false;
+    const has = (m: PlanMember) => k.members.some((x) => x.courseKey === m.courseKey);
+    if (k.label && k.label === cand.label) return cand.members.some((m) => m.students !== 0 && has(m));
+    // Classes kept free with 0 students (an option's link to the class) don't tell classes apart.
+    const counted = (ms: PlanMember[]) => ms.filter((m) => m.students !== 0);
+    const mine = counted(k.members), theirs = counted(cand.members);
+    return mine.length > 0 && mine.length === theirs.length && theirs.every(has);
+  };
+  const matchedFrom = new Map<Candidate, Set<string>>();
   for (const cand of candidates) {
+    const free = kept.filter((k) => sameClass(k, cand) && !matchedFrom.get(k)?.has(cand.cohortId));
+    const again = free.find((k) => k.label === cand.label) ?? free[0];
+    if (again) {
+      matchedFrom.set(again, new Set([...(matchedFrom.get(again) ?? []), cand.cohortId]));
+      for (const m of cand.members) {
+        const x = again.members.find((y) => y.courseKey === m.courseKey);
+        if (!x) again.members.push(m);
+        else if (x.students === null && m.students !== null) x.students = m.students;
+      }
+      again.lines.push(...cand.lines);
+      if (again.lecturerKey && cand.lecturerKey && again.lecturerKey !== cand.lecturerKey) {
+        warnings.push({ line: cand.lines[0]!, code: 'listed_twice', message: `${cand.unit} is listed twice for the same class with different lecturers (lines ${again.lines[0]} and ${cand.lines[0]}); the first is kept.` });
+      }
+      again.lecturerKey ??= cand.lecturerKey;
+      continue;
+    }
     // The same row twice under one class.
     const twice = kept.find((k) => k.unit === cand.unit && k.cohorts.has(cand.cohortId) && k.label === cand.label && k.cohorts.size === 1
       && k.members.length === cand.members.length && k.members.every((m, i) => m.courseKey === cand.members[i]!.courseKey));

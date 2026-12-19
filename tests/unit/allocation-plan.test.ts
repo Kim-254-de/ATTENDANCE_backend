@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentBlock } from '../../src/modules/teaching/exam-list.read.js';
-import { codeCell, electiveChoice, lecturerOf, methodsSubject, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
+import { codeCell, combineAllocations, electiveChoice, lecturerOf, methodsSubject, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
 import { fitProgramme, planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
 
 /**
@@ -505,5 +505,90 @@ describe('electives as classes of their own', () => {
     ]);
     expect(membersOf('PGDE 724')).toEqual(['PGDE724=all']);
     expect(membersOf('PGDE 744')).toEqual(['PGDE714=0', 'PGDE724=0', 'PGDE745=0', 'PGDE746=0', 'class=all']);
+  });
+});
+
+describe('the same class in two documents', () => {
+  // Two Education departments both list Sociology of Education for the science groups, and
+  // Agriculture's two groups of one class, one document with lecturers and one without.
+  const foundations = readAllocationBlocks([
+    p('DEPARTMENT OF EDUCATIONAL FOUNDATIONS, PSYCHOLOGY AND ECDE'),
+    row('BACHELOR OF EDUCATION(SCIENCE): Y1S2 N=300 INTAKE: SEP 2026 C:'),
+    row('Group F1: BIO/CHEM (100)'),
+    row('Group N: PHYS/COMP, PHYS/CHEM, BIO/COMP, BIO/CHEM (200)'),
+    row('COMMON UNITS'),
+    HEAD,
+    row('EDFO 112 / Group F1', 'Sociology of Education', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('EDFO 112 / Group N', 'Sociology of Education', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2 (250 STUDENTS)'),
+    HEAD,
+    row('EDFO 112 Group X', 'Sociology of Education', '30', '15', '3.0', ''),
+    row('EDFO 112 Group Y', 'Sociology of Education', '30', '15', '3.0', ''),
+  ]);
+  const curriculum = readAllocationBlocks([
+    p('DEPARTMENT OF EDUCATIONAL CURRICULUM, INSTRUCTION AND ADMINISTRATION'),
+    row('BACHELOR OF EDUCATION(SCIENCE): Y1S2 N=300 INTAKE: SEP 2026 C:'),
+    row('Group F1: BIO/CHEM (100)'),
+    row('Group N: PHYS/COMP, PHYS/CHEM, BIO/COMP (200)'),
+    row('COMMON UNITS'),
+    HEAD,
+    row('EDFO 112 / Group F1', 'Sociology of Education', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('EDFO 112 / Group N', 'Sociology of Education', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2 (250 STUDENTS)'),
+    HEAD,
+    row('EDFO 112 Group A', 'Sociology of Education', '30', '15', '3.0', 'Dr. Cal Lecturer (FT)', '0700000033'),
+    row('EDFO 112 Group B', 'Sociology of Education', '30', '15', '3.0', 'Dr. Dee Lecturer (FT)', '0700000034'),
+  ]);
+  const plan = planAllocation(combineAllocations([{ name: 'curriculum', doc: curriculum }, { name: 'foundations', doc: foundations }]), [], []);
+  const groups = groupsOf(plan, 'EDFO 112');
+
+  it('keeps one group for a group both list, with the classes either gives it', () => {
+    expect(groups.map((g) => [g.label, g.lecturer])).toEqual([
+      ['F1', 'annteacher'], ['N', 'bentutor'], ['A', 'callecturer'], ['B', 'deelecturer'],
+    ]);
+    expect(groups[1]!.members).toHaveLength(4);
+  });
+
+  it('matches a class\'s two groups one for one, so they stay two', () => {
+    expect(groups.slice(2).map((g) => g.members)).toEqual([
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2=125'],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2=125'],
+    ]);
+  });
+
+  it('keeps a single document\'s groups of one class apart', () => {
+    const one = planAllocation(curriculum, [], []);
+    expect(groupsOf(one, 'EDFO 112').map((g) => g.label)).toEqual(['F1', 'N', 'A', 'B']);
+  });
+});
+
+describe('one code, its titles spelt two ways', () => {
+  const plan = planAllocation(readAllocationBlocks([
+    p('DEPARTMENT OF EDUCATIONAL FOUNDATIONS, PSYCHOLOGY AND ECDE'),
+    row('BACHELOR OF EDUCATION (ARTS) Y1S2 (100 STUDENTS)'),
+    HEAD,
+    row('EPSC 121', 'Development Psychology', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('ECON 121', 'Principles of Macro-economics', '30', '15', '3.0', 'Mr. Lewis Tutor (PT)', '0700000035'),
+    row('PHYS 151', 'Geometric Optics', '30', '15', '3.0', 'Dr. Gabe Lecturer (FT)', '0700000036'),
+    row('ISLA 171', 'Introduction to Hadithi', '30', '15', '3.0', 'Dr. Ali Scholar (FT)', '0700000037'),
+    row('LISK 101', 'Life Skills', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('COSC 371', 'E-Commerce', '30', '15', '3.0', 'Bea Example (FT)', '0700000003'),
+    row('BACHELOR OF COMMERCE Y1S2 (80 STUDENTS)'),
+    HEAD,
+    row('EPSC 121', 'Developmental Psychology', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('ECON 121', 'Principles of Macroeconomics', '30', '15', '3.0', 'Mr. Lewis Tutor (PT)', '0700000035'),
+    row('PHYS 151', 'Geometrical Optics', '30', '15', '3.0', 'Dr. Gabe Lecturer (FT)', '0700000036'),
+    row('ISLA 171', 'Introduction To Hadith', '30', '15', '3.0', 'Dr. Ali Scholar (FT)', '0700000037'),
+    row('LISK 101', 'Communication Skills', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('COSC 371', 'Computer Graphics', '30', '15', '3.0', 'Bea Example (FT)', '0700000003'),
+  ]), [], []);
+  const unitsOf = (code: string) => plan.units.filter((u) => u.code === code).length;
+
+  it('takes a title spelt two ways as one unit', () => {
+    expect(['EPSC 121', 'ECON 121', 'PHYS 151', 'ISLA 171'].map(unitsOf)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('keeps two units that share a code apart', () => {
+    expect(['LISK 101', 'COSC 371'].map(unitsOf)).toEqual([2, 2]);
   });
 });
