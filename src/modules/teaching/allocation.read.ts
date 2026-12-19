@@ -315,7 +315,18 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
   let columns: Columns = DEFAULT_COLUMNS;
   let line = 0;
 
+  // A programme heading giving its students but no year ("BACHELOR OF EDUCATION(ARTS): SEP 2026
+  // INTAKE (200 students)") is taken as a class; if a year heading follows before any unit row
+  // ("YEAR 1 SEMESTER 2"), it was the programme of that year instead, with its number.
+  let yearless: DocCohort | null = null;
+
   const startCohort = (text: string, ys: { year: number | null; semester: number | null; index: number }) => {
+    const heading = yearless;
+    yearless = null;
+    if (heading && ys.year !== null && doc.cohorts.at(-1) === heading && heading.groups.length === 0
+      && !doc.rows.some((r) => r.cohortId === heading.id)) {
+      doc.cohorts.pop();
+    }
     const before = text.slice(0, ys.index);
     // The heading's own words before the year name the programme ("FILM AND THEATRE Y1S2"), unless
     // it starts at the year ("YEAR 1 SEMESTER 2 – (80 Students)") under a programme heading.
@@ -327,7 +338,7 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
       programmeName: named || programme,
       year: ys.year,
       semester: ys.semester,
-      students: studentsIn(text.slice(ys.index)) ?? studentsIn(text),
+      students: studentsIn(text.slice(ys.index)) ?? studentsIn(text) ?? (heading && ys.year !== null ? heading.students : null),
       mode: modeIn(text) ?? sectionMode,
       servicing: inServicing ? servicing : null,
       groups: [],
@@ -421,6 +432,8 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
       const plain = t.replace(/^\(\s*/, '').replace(/\)\s*(?=\d)/, ' ');
       const cut = /\(?\s*\d{1,4}\s*[-–]?\s*STUDENTS?\b|\bN\s*=/i.exec(plain)?.index ?? plain.length;
       startCohort(plain, { year: null, semester: null, index: cut });
+      yearless = cohort;
+      programme = (cohort as DocCohort | null)?.programmeName || programme;
       continue;
     }
     if (/SERVICING/i.test(t)) {
