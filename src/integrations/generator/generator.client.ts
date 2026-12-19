@@ -188,3 +188,26 @@ export async function sharedExamDraft(termId: string): Promise<SharedExamDraft> 
       })),
   };
 }
+
+/**
+ * A department published, or named a group's lecturer: the Generator takes the lecturers in and,
+ * when the term's timetable is published, sends SMARTTT a new version with them (same days,
+ * times and rooms). Best effort: never holds up the department; a failure is logged, and the
+ * next publish or lecturer change asks again.
+ */
+export async function lecturersChanged(termId: string): Promise<void> {
+  if (!generatorEnabled()) return;
+  const base = env.GENERATOR_BASE_URL!.replace(/\/+$/, '');
+  const path = `${env.GENERATOR_TERMS_PATH}/${encodeURIComponent(termId)}/lecturers`;
+  try {
+    const response = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'User-Agent': 'smart-attendance-backend', 'X-API-Key': env.GENERATOR_API_KEY! },
+      signal: AbortSignal.timeout(Math.max(env.GENERATOR_TIMEOUT_MS, 60_000)),
+    });
+    if (!response.ok) logger.warn({ status: response.status, path }, 'generator: lecturers not taken in');
+    else logger.info({ path }, 'generator: lecturers taken in');
+  } catch (error) {
+    logger.warn({ err: error, path }, 'generator: lecturers not taken in');
+  }
+}

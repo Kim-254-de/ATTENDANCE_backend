@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { AppError, ErrorCode } from '../../common/errors/index.js';
 import { transaction } from '../../db/database.js';
 import { AuditAction } from '../../db/types.js';
-import { listTerms, termTimes, type GeneratorTerm, type Meeting } from '../../integrations/generator/generator.client.js';
+import { lecturersChanged, listTerms, termTimes, type GeneratorTerm, type Meeting } from '../../integrations/generator/generator.client.js';
 import { auditService } from '../audit/index.js';
 import { findOfficerDepartment } from '../department/department.repository.js';
 import * as repo from './teaching.repository.js';
@@ -784,6 +784,9 @@ export interface GroupPatch {
 
 /** A group's lecturer and L/P/CF hours. */
 export async function updateGroup(ctx: Ctx, groupId: string, patch: GroupPatch): Promise<void> {
+  // Only the lecturer: allowed while the list is published (lecturers may be named later), and
+  // passed on to the Generator's published timetable at once. Hours need the list reopened.
+  const onlyLecturer = 'lecturerId' in patch && patch.lectureHours === undefined && patch.practicalHours === undefined && patch.cfHours === undefined;
   const { unitId, before, after } = await write(ctx, async (client) => {
     const data = await repo.loadTerm(ctx.term.id, [], client);
     const unit = data.units.find((u) => u.departmentId === ctx.department.id && u.groups.some((g) => g.id === groupId));
@@ -799,8 +802,9 @@ export async function updateGroup(ctx: Ctx, groupId: string, patch: GroupPatch):
     await repo.touchUnit(client, unit.id, ctx.actor);
     const was = { label: group.label, lecturerId: group.lecturerId, lectureHours: group.lectureHours, practicalHours: group.practicalHours, cfHours: group.cfHours };
     return { unitId: unit.id, before: was, after: { label: group.label, ...next } };
-  });
+  }, { whilePublished: onlyLecturer });
   await changed(ctx, 'group.update', unitId, before, after);
+  if (before.lecturerId !== after.lecturerId) void lecturersChanged(ctx.term.id);
 }
 
 // -- publishing ------------------------------------------------------------------------------------
@@ -830,6 +834,8 @@ export async function publish(ctx: Ctx): Promise<BoardDto> {
     return { units: own.length, groups: groupCount };
   });
   await audit(ctx, AuditAction.TEACHING_PUBLISHED, counts);
+  // Lecturers named since the Director generated go on the published timetable (not awaited).
+  void lecturersChanged(ctx.term.id);
   return board(ctx);
 }
 

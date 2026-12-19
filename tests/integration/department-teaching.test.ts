@@ -25,6 +25,8 @@ const TERM = 'term-2026-1';
 const generator = {
   terms: [{ id: TERM, academic_year: '2026/2027', semester: 1, name: 'September - December 2026', published_version: null as number | null }],
   times: { published_version: null as number | null, classes: {} as Record<string, unknown[]> },
+  /** Times Smart Attendance told the Generator that lecturers changed. */
+  lecturerCalls: 0,
 };
 
 const realFetch = globalThis.fetch;
@@ -35,6 +37,10 @@ vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit)
   if (headers.get('X-API-Key') !== 'generator-key') return new Response('{}', { status: 401 });
   const path = url.slice(GENERATOR.length);
   const json = (data: unknown) => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  if (path === `/api/integrations/attendance/terms/${TERM}/lecturers` && init?.method === 'POST') {
+    generator.lecturerCalls++;
+    return json({ updated: [], version: null, smarttt: null, clashes: [] });
+  }
   if (path === '/api/integrations/attendance/terms') return json(generator.terms);
   if (path === `/api/integrations/attendance/terms/${TERM}/times`) return json(generator.times);
   return new Response('{}', { status: 404 });
@@ -239,6 +245,21 @@ describe('a department enters, publishes and the Generator reads it', () => {
     expect(body(locked).error!.code).toBe('TEACHING_PUBLISHED');
     // The lecturer list isn't per term, and stays editable.
     expect((await cs.patch(`/lecturers/${jane}`, { phone: '0700 000 000' })).status).toBe(200);
+  });
+
+  it('names a group\'s lecturer while published, and tells the Generator', async () => {
+    await vi.waitFor(() => expect(generator.lecturerCalls).toBeGreaterThanOrEqual(1)); // on publishing
+    const before = generator.lecturerCalls;
+    const group = body<BoardBody>(await cs.get('')).data.units[0]!.groups[1]!;
+    // Only the lecturer may change while published; the hours need the list reopened.
+    expect((await cs.patch(`/groups/${group.id}`, { lecturerId: peter })).status).toBe(200);
+    await vi.waitFor(() => expect(generator.lecturerCalls).toBe(before + 1));
+    expect(body<BoardBody>(await cs.get('')).data.units[0]!.groups[1]!.lecturer).toBe('Dr. Peter Kamami (FT)');
+    const hours = await cs.patch(`/groups/${group.id}`, { lecturerId: peter, lectureHours: 30 });
+    expect(hours.status).toBe(409);
+    expect(body(hours).error!.code).toBe('TEACHING_PUBLISHED');
+    // Put Jane back, as the later tests expect.
+    expect((await cs.patch(`/groups/${group.id}`, { lecturerId: jane })).status).toBe(200);
   });
 
   it('serves the Generator what was published, behind its key', async () => {
