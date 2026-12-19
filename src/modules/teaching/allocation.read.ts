@@ -207,6 +207,11 @@ const CODE_SUBJECT: Record<string, string> = {
   BOTA: 'BIO', ZOOL: 'BIO', BIOL: 'BIO', CHEM: 'CHEM', PHYS: 'PHYS',
 };
 
+/** The subject a unit's code stands for ("GEOG 120" -> GEO, "HOSC 222" -> HMSC), or null. */
+export function codeSubject(code: string): string | null {
+  return CODE_SUBJECT[(/^[A-Za-z]+/.exec(code.trim())?.[0] ?? '').toUpperCase()] ?? null;
+}
+
 export function subjectsOf(combo: string): string[] {
   return combo
     .toUpperCase()
