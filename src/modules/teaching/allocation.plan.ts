@@ -560,7 +560,10 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
     if (k.unit !== cand.unit || k.cohorts.has(cand.cohortId) || k.members.length === 0) return false;
     const has = (m: PlanMember) => k.members.some((x) => x.courseKey === m.courseKey);
     if (k.label && k.label === cand.label) return cand.members.some((m) => m.students !== 0 && has(m));
-    return k.members.length === cand.members.length && cand.members.every(has);
+    // Classes kept free with 0 students (an option's link to the class) don't tell classes apart.
+    const counted = (ms: PlanMember[]) => ms.filter((m) => m.students !== 0);
+    const mine = counted(k.members), theirs = counted(cand.members);
+    return mine.length > 0 && mine.length === theirs.length && theirs.every(has);
   };
   const matchedFrom = new Map<Candidate, Set<string>>();
   for (const cand of candidates) {
