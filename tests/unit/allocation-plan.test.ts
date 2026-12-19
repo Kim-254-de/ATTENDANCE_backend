@@ -253,3 +253,36 @@ describe('one code for two units', () => {
   });
 });
 
+describe('a programme heading with its students but no year', () => {
+  const doc = readAllocationBlocks([
+    p('DEPARTMENT OF BIOLOGICAL SCIENCES'),
+    row('BACHELOR OF SCIENCE (PHYSICS, MATHEMATICS, CHEMISTRY) GSS (4 STUDENTS)'),
+    row('YEAR 4 SEMESTER 2 CORE COURSES'),
+    HEAD,
+    row('PHYS 417', 'Physics Project II', '0', '60', '2.0', 'Ruth Sample (FT)', '0700000001'),
+    row('(MASTER OF ARTS IN RELIGION) 7 STUDENTS'),
+    HEAD,
+    row('RELI 811', 'Theories of Religion', '45', '0', '3.0', 'Sam Example (FT)', '0700000002'),
+    row('MASTERS IN INFORMATION TECHNOLOGY Y1S1 (2 STUDENTS)'),
+    HEAD,
+    row('INFT 811', 'Systems Design', '45', '0', '3.0', 'Amy Test (FT)', '0700000003'),
+    p('PHD IN COMPUTER SCIENCE – (1 Student)'),
+    row('YEAR 1 SEMESTER 1- 1 Student'),
+    HEAD,
+    row('COSC 901', 'Advanced Research Methods', '60', '0', '3.0', 'Lin Kip (PT)', '0700000004'),
+  ]);
+  const classes = doc.cohorts.map((c) => [c.programmeName, c.year, c.semester, c.students, doc.rows.filter((r) => r.cohortId === c.id).map((r) => r.code)]);
+
+  it('names the programme of the year heading under it, with its number of students', () => {
+    expect(classes).toContainEqual(['BACHELOR OF SCIENCE (PHYSICS, MATHEMATICS, CHEMISTRY)', 4, 2, 4, ['PHYS 417']]);
+    expect(classes).toContainEqual(['PHD IN COMPUTER SCIENCE', 1, 1, 1, ['COSC 901']]);
+    expect(doc.cohorts.every((c) => c.programmeName.trim())).toBe(true);
+  });
+
+  it('is still a class of its own when units follow it directly', () => {
+    expect(classes).toContainEqual(['MASTER OF ARTS IN RELIGION', null, null, 7, ['RELI 811']]);
+    expect(classes).toContainEqual(['MASTERS IN INFORMATION TECHNOLOGY', 1, 1, 2, ['INFT 811']]);
+    expect(classes).toHaveLength(4);
+  });
+});
+
