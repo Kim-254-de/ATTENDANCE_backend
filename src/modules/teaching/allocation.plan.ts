@@ -146,13 +146,33 @@ export function weeklyHoursOf(_rows: Array<Pick<DocRow, 'lecture' | 'practical' 
 /** One sitting for up to 3 hours; 4 hours as two of 2; 5-6 in 3-hour classes. */
 export const classLengthOf = (weekly: number): number => (weekly <= 3 ? weekly : weekly === 4 ? 2 : 3);
 
-const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).filter((w) => w.length > 2 && w !== 'and' && w !== 'the'));
-/** "System analysis and design" and "Systems Analysis and Design" are one title; "Computer Graphics" and "E-Commerce" aren't. */
+const words = (title: string) => new Set(title.toLowerCase().replace(/isation/g, 'ization').split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).filter((w) => w.length > 2 && w !== 'and' && w !== 'the'));
+/**
+ * One word spelt two ways: "development" / "developmental", "geometric" / "geometrical", "hadith" /
+ * "hadithi" (one the other's start, 5 letters at least), or a letter apart ("principle" / "principal").
+ */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short.length >= 5 && long.startsWith(short) && long.length - short.length <= 3) return true;
+  if (short.length < 6 || long.length - short.length > 1) return false;
+  let i = 0;
+  while (i < short.length && short[i] === long[i]) i++;
+  const rest = (n: number) => short.slice(i + n) === long.slice(i + 1);
+  return short.length === long.length ? short.slice(i + 1) === long.slice(i + 1) : rest(0);
+}
+/**
+ * "System analysis and design" and "Systems Analysis and Design" are one title, as are spellings of
+ * one ("Development Psychology", "Developmental Psychology"; "Macro-economics", "Macroeconomics");
+ * "Computer Graphics" and "E-Commerce" aren't, nor "Life Skills" and "Communication Skills": the
+ * university gives one code to two units.
+ */
 function sameTitle(a: string, b: string): boolean {
-  const x = words(a);
-  const y = words(b);
-  const both = [...x].filter((w) => y.has(w)).length;
-  return both / Math.max(1, Math.min(x.size, y.size)) >= 0.6;
+  if (a.toLowerCase().replace(/[^a-z]/g, '') === b.toLowerCase().replace(/[^a-z]/g, '')) return true;
+  const x = [...words(a)];
+  const y = [...words(b)];
+  const both = x.filter((w) => y.some((v) => sameWord(w, v))).length;
+  return both / Math.max(1, Math.min(x.length, y.length)) >= 0.6;
 }
 
 interface Candidate {

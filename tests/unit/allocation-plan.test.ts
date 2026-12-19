@@ -561,3 +561,34 @@ describe('the same class in two documents', () => {
     expect(groupsOf(one, 'EDFO 112').map((g) => g.label)).toEqual(['F1', 'N', 'A', 'B']);
   });
 });
+
+describe('one code, its titles spelt two ways', () => {
+  const plan = planAllocation(readAllocationBlocks([
+    p('DEPARTMENT OF EDUCATIONAL FOUNDATIONS, PSYCHOLOGY AND ECDE'),
+    row('BACHELOR OF EDUCATION (ARTS) Y1S2 (100 STUDENTS)'),
+    HEAD,
+    row('EPSC 121', 'Development Psychology', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('ECON 121', 'Principles of Macro-economics', '30', '15', '3.0', 'Mr. Lewis Tutor (PT)', '0700000035'),
+    row('PHYS 151', 'Geometric Optics', '30', '15', '3.0', 'Dr. Gabe Lecturer (FT)', '0700000036'),
+    row('ISLA 171', 'Introduction to Hadithi', '30', '15', '3.0', 'Dr. Ali Scholar (FT)', '0700000037'),
+    row('LISK 101', 'Life Skills', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('COSC 371', 'E-Commerce', '30', '15', '3.0', 'Bea Example (FT)', '0700000003'),
+    row('BACHELOR OF COMMERCE Y1S2 (80 STUDENTS)'),
+    HEAD,
+    row('EPSC 121', 'Developmental Psychology', '30', '15', '3.0', 'Ms. Ann Teacher (PT)', '0700000031'),
+    row('ECON 121', 'Principles of Macroeconomics', '30', '15', '3.0', 'Mr. Lewis Tutor (PT)', '0700000035'),
+    row('PHYS 151', 'Geometrical Optics', '30', '15', '3.0', 'Dr. Gabe Lecturer (FT)', '0700000036'),
+    row('ISLA 171', 'Introduction To Hadith', '30', '15', '3.0', 'Dr. Ali Scholar (FT)', '0700000037'),
+    row('LISK 101', 'Communication Skills', '30', '15', '3.0', 'Mr. Ben Tutor (PT)', '0700000032'),
+    row('COSC 371', 'Computer Graphics', '30', '15', '3.0', 'Bea Example (FT)', '0700000003'),
+  ]), [], []);
+  const unitsOf = (code: string) => plan.units.filter((u) => u.code === code).length;
+
+  it('takes a title spelt two ways as one unit', () => {
+    expect(['EPSC 121', 'ECON 121', 'PHYS 151', 'ISLA 171'].map(unitsOf)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('keeps two units that share a code apart', () => {
+    expect(['LISK 101', 'COSC 371'].map(unitsOf)).toEqual([2, 2]);
+  });
+});
