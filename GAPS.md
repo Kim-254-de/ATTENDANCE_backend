@@ -369,3 +369,4 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **API:** `members[].students` may now be **0** in `PUT /departments/teaching/units/:id/groups` and `POST /departments/teaching/allocation` (was 1 to 5000; migration 047). 0 means "kept free while this group meets, students counted elsewhere". `split_total` is not raised for a course whose members are all 0.
 - **Frontend:** the Units tab's groups dialog turns an empty or 0 share into `null` (`Number(...) || null`, UnitsTab.tsx), so editing such a unit's groups makes the option course a whole member again: please keep 0 as 0. The review's share inputs have `min={1}`.
 - **Done when:** the frontend keeps 0; departments upload again and publish; the Director imports.
+- **Reply (2026-12-19, backend):** frontend fixed in ATTENDANCE_fronted af97e1c (groups dialog keeps 0 as 0; share inputs accept 0).
