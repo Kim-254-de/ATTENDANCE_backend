@@ -174,14 +174,17 @@ const SUBJECT_SPELLING: Record<string, string> = {
   MUSC: 'MUSC', MUSIC: 'MUSC',
   MATH: 'MATH', MATHS: 'MATH', MATHEMATICS: 'MATH',
   ECDE: 'ECDE',
-  AGRI: 'AGRI',
-  PHYS: 'PHYS', CHEM: 'CHEM', BIO: 'BIO', BIOL: 'BIO',
+  AGRI: 'AGRI', AGR: 'AGRI', AGRIC: 'AGRI', AGRICULTURE: 'AGRI',
+  PHYS: 'PHYS', PHY: 'PHYS', PHYC: 'PHYS', PHYSICS: 'PHYS',
+  CHEM: 'CHEM', CHEMISTRY: 'CHEM',
+  BIO: 'BIO', BIOL: 'BIO', BIOLOGY: 'BIO',
 };
 
 /** A unit code's letters as a subject, when an option row's heading doesn't say ("PESP 131" is PE). */
 const CODE_SUBJECT: Record<string, string> = {
   GEOG: 'GEO', HIST: 'HIST', RELI: 'RELI', ISLA: 'IRE', ENGL: 'ENGL', LITT: 'LITT', KISW: 'KISW', PESP: 'PE',
   BCOM: 'BUST', HOSC: 'HMSC', BCHM: 'HMSC', COSC: 'COMP', GERM: 'GERM', FREN: 'FREN', MUSC: 'MUSC', MATH: 'MATH', STAT: 'MATH',
+  BOTA: 'BIO', ZOOL: 'BIO', BIOL: 'BIO', CHEM: 'CHEM', PHYS: 'PHYS',
 };
 
 export function subjectsOf(combo: string): string[] {
@@ -201,6 +204,7 @@ function optionSubject(text: string): string | null | undefined {
     [/MATH|STATISTICS/, 'MATH'], [/GEOGRAPHY/, 'GEO'], [/RELIGION/, 'RELI'], [/HISTORY/, 'HIST'], [/ENGLISH/, 'ENGL'],
     [/LITERATURE/, 'LITT'], [/BUSINESS/, 'BUST'], [/HOME\s*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
     [/GERMAN/, 'GERM'], [/PHYSICAL\s+EDUCATION/, 'PE'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/\bIRE\b/, 'IRE'],
+    [/BIOLOGY/, 'BIO'], [/CHEMISTRY/, 'CHEM'], [/PHYSICS/, 'PHYS'], [/AGRICULTURE/, 'AGRI'],
   ];
   const isOption = /\bOPTION\b/.test(t) || /^\W*(HOME\s*SCIENCE|PHYSICAL EDUCATION AND SPORTS?|PURE MATHS)\W*$/.test(t);
   if (!isOption) return undefined;
