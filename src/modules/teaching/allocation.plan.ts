@@ -550,7 +550,36 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
     into.shared ||= from.shared;
   };
   const kept: Candidate[] = [];
+  // The same students under another heading (two departments' documents both list Education's
+  // "EDFO 112 / Group F1"; one class read from two headings): the class one group, listed once.
+  // Each kept group stands for one listing of each other heading, so a class's own groups A and B
+  // stay two, matched one for one with the other heading's two.
+  // Same students: the same classes, or, under the same group name, classes in common (one
+  // document's group N has three combinations, the other's four).
+  const sameClass = (k: Candidate, cand: Candidate) => {
+    if (k.unit !== cand.unit || k.cohorts.has(cand.cohortId) || k.members.length === 0) return false;
+    const has = (m: PlanMember) => k.members.some((x) => x.courseKey === m.courseKey);
+    if (k.label && k.label === cand.label) return cand.members.some((m) => m.students !== 0 && has(m));
+    return k.members.length === cand.members.length && cand.members.every(has);
+  };
+  const matchedFrom = new Map<Candidate, Set<string>>();
   for (const cand of candidates) {
+    const free = kept.filter((k) => sameClass(k, cand) && !matchedFrom.get(k)?.has(cand.cohortId));
+    const again = free.find((k) => k.label === cand.label) ?? free[0];
+    if (again) {
+      matchedFrom.set(again, new Set([...(matchedFrom.get(again) ?? []), cand.cohortId]));
+      for (const m of cand.members) {
+        const x = again.members.find((y) => y.courseKey === m.courseKey);
+        if (!x) again.members.push(m);
+        else if (x.students === null && m.students !== null) x.students = m.students;
+      }
+      again.lines.push(...cand.lines);
+      if (again.lecturerKey && cand.lecturerKey && again.lecturerKey !== cand.lecturerKey) {
+        warnings.push({ line: cand.lines[0]!, code: 'listed_twice', message: `${cand.unit} is listed twice for the same class with different lecturers (lines ${again.lines[0]} and ${cand.lines[0]}); the first is kept.` });
+      }
+      again.lecturerKey ??= cand.lecturerKey;
+      continue;
+    }
     // The same row twice under one class.
     const twice = kept.find((k) => k.unit === cand.unit && k.cohorts.has(cand.cohortId) && k.label === cand.label && k.cohorts.size === 1
       && k.members.length === cand.members.length && k.members.every((m, i) => m.courseKey === cand.members[i]!.courseKey));
