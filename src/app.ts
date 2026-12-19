@@ -62,7 +62,7 @@ export function createApp(): Express {
   app.use('/api/v1/departments/teaching/spreadsheet', express.json({ limit: '7mb' }));
   // The department's exam list as its Word document (base64, up to 5 MB).
   app.use('/api/v1/departments/teaching/exam-list/read', express.json({ limit: '7mb' }));
-  // The department's allocation: up to 10 Word documents (base64, 15 MB together), and the
+  // The department's allocation: up to 20 Word documents (base64, 15 MB together), and the
   // reviewed list saved from them.
   app.use('/api/v1/departments/teaching/allocation/read', express.json({ limit: '21mb' }));
   app.use('/api/v1/departments/teaching/allocation', express.json({ limit: '5mb' }));

@@ -162,6 +162,18 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
       for (const m of g.members) if (!courseKeys.has(m.courseKey)) throw AppError.badRequest(`${u.code}: a group names a class that isn't in the upload.`);
     }
   }
+  // Two classes of the upload that are one class on the list (same programme, year, semester and
+  // group): the second would be refused as already on the list, so say which they are.
+  const classes = new Map<string, AllocationSaveInput['courses'][number]>();
+  for (const c of input.courses) {
+    const k = [squash(c.programme), c.year, c.semester, squash(c.subClass)].join('|');
+    const twin = classes.get(k);
+    if (twin) {
+      const label = `${squash(c.programme)} Y${c.year}S${c.semester}${c.subClass ? ` group ${squash(c.subClass)}` : ''}`;
+      throw AppError.badRequest(`${label} is in the upload twice: give one of them another group or year.`);
+    }
+    classes.set(k, c);
+  }
   const codes = input.units.map(unitKey);
   if (new Set(codes).size !== codes.length) throw AppError.badRequest('A unit is in the upload twice (same code and title).');
 
@@ -192,6 +204,8 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
 
     // Courses: your own course of that programme, year, semester and group is updated, else added.
     let data = await repo.loadTerm(ctx.term.id, [], client);
+    // The department's lecturers, as the groups below name them (each checked without a query).
+    for (const l of own.values()) data.lecturers.set(l.id, l);
     const courseIds = new Map<string, string>();
     for (const c of input.courses) {
       const programme = squash(c.programme);
@@ -200,18 +214,18 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
         (x) => x.departmentId === ctx.department.id && x.programme === programme && x.year === c.year && x.semester === c.semester && x.subClass === subClass,
       );
       if (existing) {
-        await updateCourseIn(client, ctx, existing.id, { students: c.students, mode: c.mode });
+        await updateCourseIn(client, ctx, existing.id, { students: c.students, mode: c.mode }, data);
         courseIds.set(c.key, existing.id);
         out.courses.updated++;
       } else {
-        const made = await createCourseIn(client, ctx, { programme, year: c.year, semester: c.semester, subClass, students: c.students, mode: c.mode });
+        const made = await createCourseIn(client, ctx, { programme, year: c.year, semester: c.semester, subClass, students: c.students, mode: c.mode }, data);
         courseIds.set(c.key, made.id);
         out.courses.created++;
       }
     }
 
-    // Units and their groups.
-    data = await repo.loadTerm(ctx.term.id, [], client);
+    // Units and their groups. `data` is the term as the course writes above left it: each write
+    // below reads it and keeps it current, instead of loading the whole term again for each row.
     const ownUnits = new Map(data.units.filter((u) => u.departmentId === ctx.department.id).map((u) => [u.codeKey, u]));
     for (const u of input.units) {
       const taking = [...new Set(u.groups.flatMap((g) => g.members.map((m) => courseIds.get(m.courseKey)!)))];
@@ -222,11 +236,11 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
       const existing = ownUnits.get(unitKey(u));
       let unitId: string;
       if (existing) {
-        await updateUnitIn(client, ctx, existing.id, fields);
+        await updateUnitIn(client, ctx, existing.id, fields, data);
         unitId = existing.id;
         out.units.updated++;
       } else {
-        unitId = (await createUnitIn(client, ctx, fields)).id;
+        unitId = (await createUnitIn(client, ctx, fields, data)).id;
         out.units.created++;
       }
       await setGroupsIn(
@@ -242,6 +256,7 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
           cfHours: g.cfHours,
           members: g.members.map((m) => ({ courseId: courseIds.get(m.courseKey)!, students: m.students })),
         })),
+        data,
       );
       out.groups += u.groups.length;
     }

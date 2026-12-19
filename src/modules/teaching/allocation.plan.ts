@@ -157,6 +157,22 @@ interface Candidate {
   shared: boolean;
 }
 
+/**
+ * A programme name the save takes (64 letters at most). A longer one keeps its closing words in
+ * brackets ("… MANAGEMENT (UPGRADING)"), which tell two classes apart, and loses letters before them.
+ */
+export function fitProgramme(name: string): string {
+  if (name.length <= 64) return name;
+  const tail = /\s*\([^()]{1,30}\)\s*$/.exec(name);
+  if (!tail) return name.slice(0, 64).trim();
+  const suffix = tail[0].trim();
+  const room = 63 - suffix.length;
+  const head = name.slice(0, tail.index);
+  // At a word, unless that loses most of the name.
+  const cut = head.length > room ? head.slice(0, room + 1).replace(/\s+\S*$/, '').replace(/(?:\s+(?:AND|OF|IN|FOR|THE|&))+$/i, '') : head;
+  return `${(cut.length >= room / 2 ? cut : head.slice(0, room)).trim()} ${suffix}`;
+}
+
 export function planAllocation(doc: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
   const warnings: PlanWarning[] = [];
   const cohorts = new Map(doc.cohorts.map((c) => [c.id, c]));
@@ -171,7 +187,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
 
   const addCourse = (c: DocCohort, subClass: string, students: number | null, from: PlanCourse['studentsFrom']): string => {
     const matched = matchProgramme(c.programmeName, programmes);
-    const programme = (matched ?? c.programmeName).slice(0, 64);
+    const programme = fitProgramme(matched ?? c.programmeName);
     const key = `${compact(programme)}|${c.year ?? '?'}|${c.semester ?? '?'}|${subClass}|${c.year === null ? c.id : ''}`;
     const known = byKey.get(key);
     if (known) {
@@ -191,7 +207,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
   };
 
   for (const c of doc.cohorts) {
-    const programme = (matchProgramme(c.programmeName, programmes) ?? c.programmeName).slice(0, 64);
+    const programme = fitProgramme(matchProgramme(c.programmeName, programmes) ?? c.programmeName);
     if (c.groups.length === 0) {
       // An ODEL class beside a regular one of the same programme, year and semester is a class of its own.
       const sub = c.mode === 'odel' && sameRegular(c, programme) ? 'ODEL' : '';

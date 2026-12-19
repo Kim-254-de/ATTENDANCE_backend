@@ -435,3 +435,44 @@ describe('a department uploads several allocation documents together', () => {
     expect(body(twice).error!.message).toBe('b.docx is the same document as a.docx: upload it once.');
   });
 });
+
+describe('a large allocation, and two classes that are one', () => {
+  let big: ReturnType<typeof api>;
+  beforeAll(async () => {
+    big = api(await makeOfficer('Lee Officer', await makeDepartment('Health Sciences', 'DHSC')));
+  });
+
+  it('refuses two classes of the upload that would be one class, saying which', async () => {
+    const unit = (key: string) => ({ code: 'HRIM 151', title: 'Fundamentals', weeklyHours: 3, classLength: 3, roomType: 'lecture_hall',
+      groups: [{ label: '', lecturerKey: null, lectureHours: null, practicalHours: null, cfHours: null, members: [{ courseKey: key, students: null }] }] });
+    const res = await big.post('/allocation', {
+      courses: ['a', 'b'].map((key) => ({ key, programme: 'BSC HRIM', year: 1, semester: 1, subClass: '', students: 4, mode: 'regular' })),
+      lecturers: [],
+      units: [unit('a'), { ...unit('b'), code: 'HRIM 152' }],
+    });
+    expect(res.status).toBe(400);
+    expect(body(res).error!.message).toBe('BSC HRIM Y1S1 is in the upload twice: give one of them another group or year.');
+  });
+
+  it('saves some 1,700 units in one go, and again as an update', async () => {
+    // Lecturers are matched by name without digits: 0 -> 'Aa', 1 -> 'Ab'...
+    const letters = (i: number) => String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(97 + (i % 26));
+    const courses = Array.from({ length: 450 }, (_, i) => ({ key: `c${i}`, programme: `PROGRAMME ${i % 90}`, year: 1 + Math.floor(i / 90), semester: 2, subClass: '', students: 30, mode: 'regular' }));
+    const lecturers = Array.from({ length: 300 }, (_, i) => ({ key: `l${i}`, title: '', fullName: `Lecturer ${letters(i)}`, employmentType: 'full_time', phone: '' }));
+    const units = Array.from({ length: 1700 }, (_, i) => ({
+      code: `UNIT ${1000 + i}`, title: `Unit ${i}`, weeklyHours: 3, classLength: 3, roomType: 'lecture_hall',
+      groups: [0, 1].map((g) => ({ label: g ? 'B' : 'A', lecturerKey: `l${(i + g) % 300}`, lectureHours: null, practicalHours: null, cfHours: null,
+        members: [{ courseKey: `c${(i + g) % 450}`, students: null }] })),
+    }));
+    const first = await big.post('/allocation', { courses, lecturers, units });
+    expect(first.status).toBe(200);
+    expect(body(first).data).toMatchObject({ courses: { created: 450 }, lecturers: { created: 300 }, units: { created: 1700 }, groups: 3400 });
+    const again = await big.post('/allocation', { courses, lecturers, units });
+    expect(again.status).toBe(200);
+    expect(body(again).data).toMatchObject({ courses: { updated: 450, created: 0 }, lecturers: { reused: 300 }, units: { updated: 1700, created: 0, removed: 0 }, groups: 3400 });
+    const board = body<BoardBody>(await big.get('')).data;
+    expect(board.units).toHaveLength(1700);
+    expect(board.units.find((u) => u.code === 'UNIT 1001')!.groups.map((g) => [g.label, g.lecturer])).toEqual([['GR A', 'Lecturer Ab (FT)'], ['GR B', 'Lecturer Ac (FT)']]);
+  }, 300_000);
+});
+
