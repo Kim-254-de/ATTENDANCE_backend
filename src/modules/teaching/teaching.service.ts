@@ -121,8 +121,34 @@ export function groupLabel(raw: string | null | undefined): string {
   return text ? `GR ${text}` : '';
 }
 
-const memberStudents = (m: MemberRow, courses: Map<string, CourseRow>): number => m.students ?? courses.get(m.courseId)?.students ?? 0;
-const groupStudents = (g: GroupRow, courses: Map<string, CourseRow>): number => g.members.reduce((n, m) => n + memberStudents(m, courses), 0);
+/**
+ * The students each group of a unit has from each of its courses. A number given is kept. A course
+ * with no number given is the whole course when it's in one group only; when the unit splits it over
+ * several groups, the groups without a number share what the others leave, evenly (1000 over 10
+ * groups: 100 each), or the whole course evenly when the numbers given already cover it. Worked
+ * out from the course's number now, so one typed after the groups were made still reaches them.
+ */
+export function unitMemberStudents(u: Pick<UnitRow, 'groups'>, courses: Map<string, CourseRow>): (m: MemberRow) => number {
+  const byCourse = new Map<string, MemberRow[]>();
+  for (const g of u.groups) for (const m of g.members) byCourse.set(m.courseId, [...(byCourse.get(m.courseId) ?? []), m]);
+  const counts = new Map<MemberRow, number>();
+  for (const [courseId, members] of byCourse) {
+    const total = courses.get(courseId)?.students ?? 0;
+    const blank = members.filter((m) => m.students === null);
+    if (blank.length === 0) continue;
+    if (members.length === 1) {
+      counts.set(blank[0]!, total);
+      continue;
+    }
+    const given = members.reduce((n, m) => n + (m.students ?? 0), 0);
+    const [left, over] = total > given ? [total - given, blank.length] : [total, members.length];
+    // An even share that adds up: 129 over 7 groups is 19, 19, 19, 18, 18, 18, 18.
+    blank.forEach((m, i) => counts.set(m, Math.floor(left / over) + (i < left % over ? 1 : 0)));
+  }
+  return (m) => m.students ?? counts.get(m) ?? 0;
+}
+
+const groupStudents = (g: GroupRow, students: (m: MemberRow) => number): number => g.members.reduce((n, m) => n + students(m), 0);
 
 /** Everything the Director gets about a unit, hashed: a unit that changed since publishing differs. */
 export function signature(u: UnitRow, courses: Map<string, CourseRow>, lecturers: Map<string, LecturerRow>): string {
@@ -193,6 +219,7 @@ export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, Co
   for (const u of own) {
     if (u.courseIds.length === 0) add('no_courses', `${u.code} has no courses taking it.`, u);
     if (u.groups.length === 0) add('no_groups', `${u.code} has no group.`, u);
+    const studentsOf = unitMemberStudents(u, courses);
     const inGroups = new Map<string, MemberRow[]>();
     for (const g of u.groups) {
       const name = `${u.code} ${g.label}`.trim();
@@ -211,7 +238,7 @@ export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, Co
         if (u.groups.length > 0) add('course_not_in_group', `${courseLabel(course)} takes ${u.code} but is in none of its groups.`, u);
         continue;
       }
-      const total = members.reduce((n, m) => n + memberStudents(m, courses), 0);
+      const total = members.reduce((n, m) => n + studentsOf(m), 0);
       if (total !== course.students) {
         add('split_total', `${courseLabel(course)} has ${course.students} students, but ${u.code}'s groups have ${total} of them.`, u);
       }
@@ -344,6 +371,7 @@ function unitDto(
     return c ? { id, label: courseLabel(c), departmentCode: c.departmentCode, students: c.students } : { id, label: '?', departmentCode: null, students: 0 };
   };
   const taking = u.courseIds.map(course).sort((a, b) => a.label.localeCompare(b.label));
+  const studentsOf = unitMemberStudents(u, courses);
   return {
     id: u.id,
     code: u.code,
@@ -361,7 +389,7 @@ function unitDto(
         key: classKey(u.code, g.label),
         label: g.label,
         members: g.members.map((m) => ({ ...course(m.courseId), givenStudents: m.students })).sort((a, b) => a.label.localeCompare(b.label)),
-        students: groupStudents(g, courses),
+        students: groupStudents(g, studentsOf),
         lecturerId: g.lecturerId,
         lecturer: l ? displayName(l) : null,
         lecturerNote: g.lecturerNote,
@@ -1082,6 +1110,7 @@ export async function submissions(termId: string): Promise<Record<string, unknow
 }
 
 function submittedUnit(u: UnitRow, courses: Map<string, CourseRow>, lecturers: Map<string, LecturerRow>): Record<string, unknown> {
+  const studentsOf = unitMemberStudents(u, courses);
   return {
     id: u.id,
     code: u.code,
@@ -1096,8 +1125,8 @@ function submittedUnit(u: UnitRow, courses: Map<string, CourseRow>, lecturers: M
         id: g.id,
         key: classKey(u.code, g.label),
         label: g.label,
-        members: g.members.map((m) => ({ course_id: m.courseId, students: memberStudents(m, courses) })),
-        students: groupStudents(g, courses),
+        members: g.members.map((m) => ({ course_id: m.courseId, students: studentsOf(m) })),
+        students: groupStudents(g, studentsOf),
         lecturer: l ? { staff_number: l.staffNumber, name: displayName(l), employment_type: l.employmentType } : null,
         lecture_hours: g.lectureHours,
         practical_hours: g.practicalHours,
