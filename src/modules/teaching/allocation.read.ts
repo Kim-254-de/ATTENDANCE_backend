@@ -467,3 +467,38 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
 export async function readAllocation(file: Buffer): Promise<AllocationDocument> {
   return readAllocationBlocks(await documentBlocks(file));
 }
+
+/** One of several documents read together: its file name and the lines (numbered across all of them) that are its own. */
+export interface DocPart {
+  name: string;
+  firstLine: number;
+  lastLine: number;
+  classes: number;
+  rows: number;
+}
+
+/**
+ * Several allocation documents of one department (regular and ODEL, one per programme, a
+ * servicing list…) read as one: their classes and unit rows side by side, so the same unit
+ * with the same lecturer in two of them is still one class. Unit rows are numbered on across
+ * the documents (the second's first row follows the first's last), and `parts` says which
+ * lines are whose. A single document is returned as it was read.
+ */
+export function combineAllocations(docs: Array<{ name: string; doc: AllocationDocument }>): AllocationDocument & { parts: DocPart[] } {
+  const out: AllocationDocument & { parts: DocPart[] } = { department: '', cohorts: [], rows: [], skipped: [], parts: [] };
+  const departments: string[] = [];
+  let offset = 0;
+  docs.forEach(({ name, doc }, i) => {
+    const id = (c: string) => (docs.length > 1 ? `d${i + 1}${c}` : c);
+    const lines = [...doc.rows.map((r) => r.line), ...doc.skipped.map((s) => s.line)];
+    const last = lines.length ? Math.max(...lines) : 0;
+    if (doc.department && !departments.includes(doc.department)) departments.push(doc.department);
+    out.cohorts.push(...doc.cohorts.map((c) => ({ ...c, id: id(c.id) })));
+    out.rows.push(...doc.rows.map((r) => ({ ...r, cohortId: id(r.cohortId), line: r.line + offset })));
+    out.skipped.push(...doc.skipped.map((s) => ({ ...s, line: s.line + offset })));
+    out.parts.push({ name, firstLine: offset + 1, lastLine: offset + last, classes: doc.cohorts.length, rows: doc.rows.length });
+    offset += last;
+  });
+  out.department = departments.join(' · ');
+  return out;
+}

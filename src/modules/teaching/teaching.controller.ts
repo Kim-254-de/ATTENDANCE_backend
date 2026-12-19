@@ -11,7 +11,7 @@ import * as bulk from './teaching.import.js';
 import { BUILDERS, layout, MEDIA, readWorkbook, WorkbookError } from './teaching.export.js';
 import * as teaching from './teaching.service.js';
 import type {
-  AllocationSaveBody, BulkInput, ExamListFileInput, ExamListSaveInput, FormatParam, IdParam, LetterQuery, ManyPaperRowsInput, PaperRowsInput, SpreadsheetInput, TermQuery,
+  AllocationFilesInput, AllocationSaveBody, BulkInput, ExamListFileInput, ExamListSaveInput, FormatParam, IdParam, LetterQuery, ManyPaperRowsInput, PaperRowsInput, SpreadsheetInput, TermQuery,
 } from './teaching.schema.js';
 import type { CourseInput, GroupInput, GroupPatch, LecturerInput, UnitInput } from './teaching.service.js';
 
@@ -142,10 +142,13 @@ export async function examBoard(req: Request, res: Response): Promise<void> {
 }
 
 /** POST /departments/teaching/exam-list/read: the uploaded .docx read and checked against SMARTTT. Nothing is stored. */
-/** POST /departments/teaching/allocation/read: the department's allocation document (.docx, base64) read and planned. Nothing is stored. */
+/** POST /departments/teaching/allocation/read: the department's allocation documents (.docx, base64) read together and planned. Nothing is stored. */
 export async function readAllocation(req: Request, res: Response): Promise<void> {
-  const file = Buffer.from((req.body as ExamListFileInput).file, 'base64');
-  sendSuccess(res, await allocation.review(await ctx(req), file));
+  const input = req.body as AllocationFilesInput;
+  const files = 'files' in input
+    ? input.files.map((f) => ({ name: f.name, data: Buffer.from(f.file, 'base64') }))
+    : [{ name: 'The document', data: Buffer.from(input.file, 'base64') }];
+  sendSuccess(res, await allocation.review(await ctx(req), files));
 }
 
 /** POST /departments/teaching/allocation: the reviewed document saved as the department's teaching list. */

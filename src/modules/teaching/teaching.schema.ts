@@ -175,6 +175,23 @@ export const removeAllocationQuerySchema = z
   .object({ term: z.string().trim().min(1).max(64).optional(), lecturers: z.enum(['0', '1', 'true', 'false']).optional() })
   .strict();
 
+/**
+ * POST /allocation/read: the department's allocation documents (.docx, base64), read together
+ * as one allocation. `file` alone is one document, as the page sent it before several could be.
+ */
+export const MAX_ALLOCATION_FILES = 10;
+export const allocationFilesSchema = z.union([
+  z.object({
+    files: z.array(z.object({
+      name: z.string().trim().min(1).max(255),
+      file: z.string().min(1).max(7_000_000),
+    }).strict()).min(1).max(MAX_ALLOCATION_FILES)
+      .refine((fs) => fs.reduce((n, f) => n + f.file.length, 0) <= 20_000_000, 'The documents together are over 15 MB.'),
+  }).strict(),
+  z.object({ file: z.string().min(1).max(7_000_000) }).strict(),
+]);
+export type AllocationFilesInput = z.infer<typeof allocationFilesSchema>;
+
 export const examListFileSchema = z.object({ file: z.string().min(1).max(7_000_000) }).strict();
 export type ExamListFileInput = z.infer<typeof examListFileSchema>;
 

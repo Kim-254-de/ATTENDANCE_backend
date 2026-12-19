@@ -367,3 +367,71 @@ describe('a department uploads its allocation document', () => {
     await pool.query(`DELETE FROM teaching_exam_papers WHERE id = $1`, [paper!.id]);
   });
 });
+
+describe('a department uploads several allocation documents together', () => {
+  let ed: ReturnType<typeof api>;
+  const regular = () => allocation([
+    'DEPARTMENT OF EDUCATION',
+    'BACHELOR OF EDUCATION (ARTS)',
+    [
+      ['YEAR 1 SEMESTER 2 (120 Students)'], HEAD,
+      ['EDFO 112', 'History of Education', '45', '0', '3.0', 'Ann Teacher (FT)', '0700000050'],
+      ['EDCI 111', 'Introduction to Curriculum', '45', '0', '3.0', 'Ben Tutor (FT)', '0700000051'],
+    ],
+  ]);
+  const odel = () => allocation([
+    'DEPARTMENT OF EDUCATION (ODEL)',
+    'BACHELOR OF EDUCATION (SCIENCE)',
+    [
+      ['YEAR 1 SEMESTER 2 (60 Students)'], HEAD,
+      ['EDFO 112', 'History of Education', '45', '0', '3.0', 'Ann Teacher (FT)', '0700000050'],
+      ['EDPS 140', 'Educational Psychology', '45', '0', '3.0', 'Cal Mentor (PT)', '0700000052'],
+    ],
+  ]);
+
+  beforeAll(async () => {
+    ed = api(await makeOfficer('Eve Officer', await makeDepartment('Education', 'DEDU')));
+  });
+
+  it('reads them as one allocation: the same unit and lecturer in both is one class', async () => {
+    const res = await ed.post('/allocation/read', { files: [{ name: 'regular.docx', file: await regular() }, { name: 'odel.docx', file: await odel() }] });
+    expect(res.status).toBe(200);
+    const r = body<Review & { parts: Array<{ name: string; firstLine: number; lastLine: number; classes: number; rows: number }> }>(res).data;
+    expect(r.parts).toEqual([
+      { name: 'regular.docx', firstLine: 1, lastLine: 2, classes: 1, rows: 2 },
+      { name: 'odel.docx', firstLine: 3, lastLine: 4, classes: 1, rows: 2 },
+    ]);
+    expect(r.department).toBe('DEPARTMENT OF EDUCATION · DEPARTMENT OF EDUCATION (ODEL)');
+    expect(r.courses.map((c) => [c.programmeName, c.students])).toEqual([
+      ['BACHELOR OF EDUCATION (ARTS)', 120],
+      ['BACHELOR OF EDUCATION (SCIENCE)', 60],
+    ]);
+    expect(new Set(r.courses.map((c) => c.key)).size).toBe(2);
+    expect(r.units.map((u) => u.code).sort()).toEqual(['EDCI 111', 'EDFO 112', 'EDPS 140']);
+    const edfo = r.units.find((u) => u.code === 'EDFO 112')!;
+    expect(edfo.groups.map((g) => [g.lecturerKey, g.merged, g.members.length])).toEqual([['annteacher', true, 2]]);
+
+    const saved = await ed.post('/allocation', saveBody(r));
+    expect(saved.status).toBe(200);
+    expect(body(saved).data).toMatchObject({ courses: { created: 2 }, units: { created: 3 }, lecturers: { created: 3 } });
+    const b = body<BoardBody>(await ed.get('')).data;
+    expect(b.units.find((u) => u.code === 'EDFO 112')!.groups.map((g) => g.students)).toEqual([180]);
+  });
+
+  it('keeps what both list when they are uploaded again; one alone would remove the other\'s units', async () => {
+    const both = body<Review>(await ed.post('/allocation/read', { files: [{ name: 'regular.docx', file: await regular() }, { name: 'odel.docx', file: await odel() }] })).data;
+    expect(both.removes).toEqual([]);
+    const one = body<Review>(await ed.post('/allocation/read', { files: [{ name: 'regular.docx', file: await regular() }] })).data;
+    expect(one.removes).toEqual(['EDPS 140']);
+  });
+
+  it('names the document that cannot be read, and refuses the same document twice', async () => {
+    const bad = await ed.post('/allocation/read', { files: [{ name: 'regular.docx', file: await regular() }, { name: 'notes.docx', file: Buffer.from('no').toString('base64') }] });
+    expect(bad.status).toBe(422);
+    expect(body(bad).error!.message).toMatch(/^notes\.docx: That is not a Word document/);
+    const same = await regular();
+    const twice = await ed.post('/allocation/read', { files: [{ name: 'a.docx', file: same }, { name: 'b.docx', file: same }] });
+    expect(twice.status).toBe(422);
+    expect(body(twice).error!.message).toBe('b.docx is the same document as a.docx: upload it once.');
+  });
+});

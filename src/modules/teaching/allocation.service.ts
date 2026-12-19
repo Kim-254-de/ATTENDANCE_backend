@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { AppError, ErrorCode } from '../../common/errors/index.js';
 import { AuditAction } from '../../db/types.js';
 import { smartttClient } from '../../integrations/smarttt/index.js';
-import { lecturerKey, readAllocation } from './allocation.read.js';
+import { combineAllocations, lecturerKey, readAllocation, type AllocationDocument, type DocPart } from './allocation.read.js';
 import { planAllocation, type AllocationPlan, type Programme } from './allocation.plan.js';
 import * as repo from './teaching.repository.js';
 import { compact, type CourseMode, type RoomType } from './teaching.repository.js';
@@ -23,8 +24,9 @@ import {
  * "Upload allocation document" on the Teaching page: the department's course
  * allocation (Word) read into its courses, lecturers, units and groups
  * (allocation.read.ts, allocation.plan.ts), reviewed, and saved in one go as
- * the department's teaching list for the term. Uploading again updates the
- * list in place: courses by programme, year, semester and group; units by
+ * the department's teaching list for the term. A department with several
+ * documents (regular and ODEL, one per programme…) uploads them together: they
+ * are read as one allocation. Uploading again updates the list in place: courses by programme, year, semester and group; units by
  * code; and the department's units the document no longer lists are removed
  * (unless an exam paper or practical still uses them).
  */
@@ -35,14 +37,47 @@ export interface AllocationReview extends AllocationPlan {
   /** Your units this upload removes, and those it would remove but keeps for their exam papers or practicals. */
   removes: string[];
   keeps: string[];
+  /** The documents read, in order, with the lines that are each one's (lines are numbered across them). */
+  parts: DocPart[];
   summary: { courses: number; lecturers: number; newLecturers: number; units: number; groups: number; mergedGroups: number; mustFix: number };
 }
 
-export async function review(ctx: Ctx, file: Buffer): Promise<AllocationReview> {
-  const doc = await readAllocation(file);
-  if (doc.rows.length === 0) {
-    throw new AppError(422, ErrorCode.VALIDATION_FAILED, 'No unit rows were found under a class heading (a programme with its year and semester) in this document.');
+export interface AllocationFile {
+  name: string;
+  data: Buffer;
+}
+
+const NO_ROWS = 'No unit rows were found under a class heading (a programme with its year and semester) in this document.';
+
+/** Reads each document; an error names the document it is about when there are several. */
+async function readAll(files: AllocationFile[]): Promise<AllocationDocument & { parts: DocPart[] }> {
+  const seen = new Map<string, string>();
+  const docs: Array<{ name: string; doc: AllocationDocument }> = [];
+  for (const f of files) {
+    const about = (message: string) => (files.length > 1 ? `${f.name}: ${message}` : message);
+    const hash = createHash('sha256').update(f.data).digest('hex');
+    const twin = seen.get(hash);
+    if (twin !== undefined) {
+      throw new AppError(422, ErrorCode.VALIDATION_FAILED, `${f.name} is the same document as ${twin}: upload it once.`);
+    }
+    seen.set(hash, f.name);
+    let doc: AllocationDocument;
+    try {
+      doc = await readAllocation(f.data);
+    } catch (error) {
+      if (error instanceof AppError && files.length > 1) throw new AppError(error.statusCode, error.code, about(error.message));
+      throw error;
+    }
+    if (doc.rows.length === 0) throw new AppError(422, ErrorCode.VALIDATION_FAILED, about(NO_ROWS));
+    docs.push({ name: f.name, doc });
   }
+  return combineAllocations(docs);
+}
+
+/** Reads and plans the department's allocation document, or several of them read as one allocation. */
+export async function review(ctx: Ctx, files: AllocationFile[]): Promise<AllocationReview> {
+  if (files.length === 0) throw AppError.badRequest('Choose at least one allocation document.');
+  const doc = await readAll(files);
   const [programmes, own, data] = await Promise.all([
     smartttClient.programs(),
     repo.listLecturers(ctx.department.id),
@@ -66,6 +101,7 @@ export async function review(ctx: Ctx, file: Buffer): Promise<AllocationReview> 
     programmes,
     removes: gone.filter((u) => !inExams.has(u.id)).map((u) => u.code),
     keeps: gone.filter((u) => inExams.has(u.id)).map((u) => u.code),
+    parts: doc.parts,
     summary: {
       courses: plan.courses.length,
       lecturers: plan.lecturers.length,

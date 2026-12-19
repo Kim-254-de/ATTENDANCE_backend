@@ -310,3 +310,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** an uploaded allocation's units are all 3 hours a week in one class (`weeklyHours` 3, `classLength` 3), whatever their CF (user's rule: teaching hours are the same for every unit). L, P and CF stay on each group as before. The Generator also uses its term's class length for every imported unit (Generator GAPS F-4).
 - **Why it matters:** nothing to build; the Units tab shows 3 h for uploaded units.
 - **Done when:** nothing further.
+
+### F-23 · Medium · A department can upload several allocation documents at once
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch feature/multiple-allocation-documents)
+- **What changed:** `POST /departments/teaching/allocation/read` takes `{ "files": [{ "name", "file" }] }` (up to 10 .docx, base64, 15 MB together; body limit 21 MB) and still takes `{ "file" }`. The documents are read as one allocation (`combineAllocations`): classes and rows side by side, so the same unit with the same lecturer in two documents is one class; unit rows are numbered on across the documents and the review's new `parts` gives each document's lines. An error about one document names it; the same document twice is refused (422). The save is unchanged (body limit raised to 5 MB): the documents together are the department's list, so uploading one of them alone later removes the other's units, as before.
+- **Why it matters:** the upload dialog sends all chosen documents and lets the department add or drop one in the review.
+- **Done when:** nothing further.
