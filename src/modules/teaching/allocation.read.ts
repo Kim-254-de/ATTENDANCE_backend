@@ -211,6 +211,22 @@ function optionSubject(text: string): string | null | undefined {
   return pairs.find(([re]) => re.test(t))?.[1] ?? null;
 }
 
+/**
+ * The subject a teaching-methods unit is for, from its title: "Geography Subject Methods", "Methods
+ * of Teaching Biology", "Literature in English Subject Methods". Only that subject's students take it.
+ */
+export function methodsSubject(title: string): string | null {
+  const t = title.toUpperCase();
+  if (!/\bSUBJECT\s+METHODS?\b|\bMETHODS\s+OF\s+TEACHING\b/.test(t)) return null;
+  const pairs: Array<[RegExp, string]> = [
+    [/LITERATURE/, 'LITT'], [/ENGLISH/, 'ENGL'], [/MATH/, 'MATH'], [/GEOGRAPHY/, 'GEO'], [/HISTORY/, 'HIST'],
+    [/RELIGIO/, 'RELI'], [/BUSINESS/, 'BUST'], [/HOME\W*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
+    [/GERMAN/, 'GERM'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/PHYSICAL\s+EDUCATION|\bP\.?\s*E\b/, 'PE'],
+    [/BIOLOGY/, 'BIO'], [/CHEMISTRY/, 'CHEM'], [/PHYSICS/, 'PHYS'], [/AGRICULTURE/, 'AGRI'],
+  ];
+  return pairs.find(([re]) => re.test(t))?.[1] ?? null;
+}
+
 // -- unit rows -------------------------------------------------------------------------------------
 
 const CODE = /^([A-Za-z]{2,5})\s*-?\s*(\d{2,5})(.*)$/;
@@ -378,6 +394,8 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
       }
       const lecturer = lecturerOf(lecturerCell, cells[columns.phone] ?? '');
       const prefix = codeAt.code.split(' ')[0]!;
+      // A subject's teaching methods, wherever the document lists it, are for that subject's students.
+      const methods = methodsSubject(title);
       doc.rows.push({
         line,
         cohortId: (cohort as DocCohort).id,
@@ -390,8 +408,8 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
         lecturerNote: lecturer ? '' : lecturerCell.slice(0, 80),
         group: codeAt.group,
         groupOf: codeAt.groupOf,
-        part,
-        subject: part === 'option' ? (subject ?? CODE_SUBJECT[prefix] ?? null) : null,
+        part: methods ? 'option' : part,
+        subject: methods ?? (part === 'option' ? (subject ?? CODE_SUBJECT[prefix] ?? null) : null),
       });
       continue;
     }
