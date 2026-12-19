@@ -4,6 +4,7 @@ import { requireAuth } from '../../middleware/authenticate.js';
 import { validate } from '../../middleware/validate.js';
 import * as c from './teaching.controller.js';
 import {
+  allocationFilesSchema,
   allocationSaveSchema,
   removeAllocationQuerySchema,
   bulkSchema,
@@ -82,7 +83,7 @@ teachingRouter.post('/spreadsheet', officer, validate({ body: spreadsheetSchema 
 teachingRouter.get('/exams', officer, term, asyncHandler(c.examBoard));
 /** A paper per unit not on one yet, titled as the unit. */
 // The department's exam list uploaded as its Word document, sized by who synced the units in SMARTTT.
-teachingRouter.post('/allocation/read', officer, term, validate({ body: examListFileSchema }), asyncHandler(c.readAllocation));
+teachingRouter.post('/allocation/read', officer, term, validate({ body: allocationFilesSchema }), asyncHandler(c.readAllocation));
 teachingRouter.delete('/allocation', officer, validate({ query: removeAllocationQuerySchema }), asyncHandler(c.removeAllocation));
 teachingRouter.post('/allocation', officer, term, validate({ body: allocationSaveSchema }), asyncHandler(c.saveAllocation));
 teachingRouter.post('/exam-list/read', officer, term, validate({ body: examListFileSchema }), asyncHandler(c.readExamList));
