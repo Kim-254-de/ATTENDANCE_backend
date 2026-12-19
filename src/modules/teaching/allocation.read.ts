@@ -83,6 +83,12 @@ export interface DocRow {
   subject: string | null;
   /** A track of the subject the row is under ("APPLIED OPTION" of Mathematics: 'APP'), else null. */
   track: string | null;
+  /**
+   * Under a heading of the class's electives ("ELECTIVE COURSES B (ANY ONE)", "Students to select any
+   * two"): which list of the class it is (1, 2, ...) and how many of it a student takes. Null otherwise,
+   * and for an option's electives.
+   */
+  elective: { block: number; choose: number } | null;
 }
 
 export interface AllocationDocument {
@@ -93,6 +99,16 @@ export interface AllocationDocument {
 }
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+const ELECTIVE_HEADING = /\bELECTIVES?\b|\bSELECT\b|\bCHOOSE\b|\bCHOSE\b/i;
+const COUNT_WORDS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4 };
+
+/** How many units of a list a student takes, as its heading says ("ANY TWO", "Choose 1", "at least two"); 1 when it doesn't. */
+export function electiveChoice(text: string): number {
+  const m = /\b(?:ANY|CHOOSE|CHOSE|SELECT|LEAST)\b(?:\s+ANY)?\s+(ONE|TWO|THREE|FOUR|[1-4])\b/i.exec(text);
+  if (!m) return 1;
+  return COUNT_WORDS[m[1]!.toUpperCase()] ?? Number(m[1]);
+}
 /** A phone number (7+ digits, maybe split by spaces), which must never be read as a count. */
 const PHONES = /\+?\d[\d ]{6,}\d/g;
 
@@ -370,6 +386,8 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
   let part = 'common' as DocRow['part'];
   let subject: string | null = null;
   let track: string | null = null;
+  let elective: DocRow['elective'] = null;
+  let electiveBlocks = 0;
   let columns: Columns = DEFAULT_COLUMNS;
   let line = 0;
 
@@ -407,6 +425,8 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     part = 'common';
     subject = null;
     track = null;
+    elective = null;
+    electiveBlocks = 0;
   };
 
   const setOption = (o: OptionHeading) => {
@@ -415,6 +435,7 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     part = 'option';
     subject = o.subject;
     track = o.track;
+    elective = null;
     if (o.subject && o.students && cohort && !sameSubject) (cohort).optionStudents[o.subject] = o.students;
   };
 
@@ -460,6 +481,7 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
         part: methods ? 'option' : part,
         subject: methods ?? (part === 'option' ? (subject ?? CODE_SUBJECT[prefix] ?? null) : null),
         track: !methods && part === 'option' && (subject ?? CODE_SUBJECT[prefix]) === 'MATH' ? track : null,
+        elective: methods ? null : elective,
       });
       continue;
     }
@@ -488,7 +510,16 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     }
 
     // "ELECTIVE COURSES B (ANY ONE) Y1S2", "Students to select any two": the class's own electives, kept as its units.
-    if (/\bELECTIVES?\b|\bSELECT\b|\bCHOOSE\b/i.test(t)) continue;
+    // Of the class's common units, a list of its own: each student takes only some of it. A second heading
+    // before the list's first unit ("GROUP II ELECTIVES", then "Students to select any two") says how many.
+    if (ELECTIVE_HEADING.test(t) && t.length <= 120) {
+      if (cohort && part === 'common') {
+        const listed = elective !== null && doc.rows.some((r) => r.cohortId === (cohort as DocCohort).id && r.elective?.block === elective!.block);
+        if (elective && !listed) elective = { block: elective.block, choose: Math.max(elective.choose, electiveChoice(t)) };
+        else elective = { block: ++electiveBlocks, choose: electiveChoice(t) };
+      }
+      continue;
+    }
     // A new part of the document ("POSTGRADUATE PROGRAMMES") ends an ODEL part unless it says ODEL itself.
     if (/\bPROGRAMMES\b/i.test(t) && !yearSemester(t)) {
       sectionMode = modeIn(t) ?? 'regular';
@@ -541,6 +572,12 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     if (/^\W*(COMMON|CORE)\s+UNITS?\W*$/i.test(t)) {
       part = 'common';
       subject = null;
+      elective = null;
+      continue;
+    }
+    // "Sociology of Education (core courses)": the class's core again, after its electives.
+    if (/\bCORE\s+(COURSES?|UNITS?)\b/i.test(t) && t.length <= 80 && !yearSemester(t)) {
+      elective = null;
       continue;
     }
     const option = optionHeading(t, part === 'option' ? subject : null, false);

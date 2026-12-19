@@ -232,7 +232,36 @@ const subClassOf = (parts: string[]): string => {
 const shares = (n: number | null, parts: number): Array<number | null> =>
   Array.from({ length: parts }, (_, i) => (n === null ? null : Math.max(1, Math.floor(n / parts) + (i < n % parts ? 1 : 0))));
 
-export function planAllocation(doc: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
+/**
+ * A class without groups whose document lists electives ("ELECTIVE COURSES B (ANY ONE)": 13 units, of
+ * which a student takes one): each elective is taken like an option, by its own class. Its subject is the
+ * unit's code ("EDSS853"), its students the class's share of those taking it: the class times how many
+ * of the list a student takes, over the list's units. A class with groups keeps its electives as before.
+ */
+function electivesAsOptions(doc: AllocationDocument): { doc: AllocationDocument; electiveStudents: Map<string, number> } {
+  const grouped = new Set(doc.cohorts.filter((c) => c.groups.length > 0).map((c) => c.id));
+  const isElective = (r: DocRow) => r.elective !== null && r.part === 'common' && !grouped.has(r.cohortId);
+  const lists = new Map<string, Set<string>>();
+  for (const r of doc.rows) {
+    if (!isElective(r)) continue;
+    const k = `${r.cohortId}|${r.elective!.block}`;
+    lists.set(k, (lists.get(k) ?? new Set()).add(compact(r.code)));
+  }
+  const electiveStudents = new Map<string, number>();
+  const students = new Map(doc.cohorts.map((c) => [c.id, c.students]));
+  const rows = doc.rows.map((r): DocRow => {
+    if (!isElective(r)) return r;
+    const subject = compact(r.code);
+    const n = students.get(r.cohortId) ?? null;
+    const list = lists.get(`${r.cohortId}|${r.elective!.block}`)!;
+    if (n !== null) electiveStudents.set(`${r.cohortId}|${subject}`, Math.max(1, Math.ceil((n * Math.min(r.elective!.choose, list.size)) / list.size)));
+    return { ...r, part: 'option', subject, track: null };
+  });
+  return { doc: { ...doc, rows }, electiveStudents };
+}
+
+export function planAllocation(read: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
+  const { doc, electiveStudents } = electivesAsOptions(read);
   const warnings: PlanWarning[] = [];
   const cohorts = new Map(doc.cohorts.map((c) => [c.id, c]));
 
@@ -283,13 +312,14 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
 
   const addOptionCourses = (c: DocCohort, sub: string, subjects: string[]) => {
     const options = optionsOf.get(c.id)!;
-    const all = options.size;
+    // Electives are shared out on their own: the class's options are the rest.
+    const all = Math.max(1, [...options.keys()].filter((o) => !electiveStudents.has(`${c.id}|${o}`)).length);
     const own = new Map<string, string[]>();
     for (const subject of subjects) {
       const tracks = options.get(subject) ?? [];
       // The option's number as its heading gives it, else an even share of the class.
       const given = c.optionStudents[subject] ?? null;
-      const total = given ?? (c.students !== null ? Math.max(1, Math.floor(c.students / all)) : null);
+      const total = given ?? electiveStudents.get(`${c.id}|${subject}`) ?? (c.students !== null ? Math.max(1, Math.floor(c.students / all)) : null);
       const each = shares(total, Math.max(1, tracks.length));
       const keys = (tracks.length ? tracks : ['']).map((track, i) => {
         const key = addCourse(c, subClassOf([sub, subject, track]), each[i]!, given !== null && !tracks.length ? 'document' : 'shared');
