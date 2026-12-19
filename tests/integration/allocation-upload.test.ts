@@ -299,11 +299,14 @@ describe('a department uploads its allocation document', () => {
     const res = await biz.post('/allocation', body0);
     expect(res.status).toBe(200);
     const b = body<BoardBody>(await biz.get('')).data;
-    expect(b.problems.map((p) => p.message)).toEqual(['Give the number of students in BACHELOR OF COMMERCE Y2S2 on the Courses tab.']);
-    expect((await biz.post('/publish')).status).toBe(409);
+    // The missing number is listed, but doesn't hold up publishing (user's decision).
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.message)).toContain('Give the number of students in BACHELOR OF COMMERCE Y2S2 on the Courses tab.');
+    expect((await biz.post('/publish')).status).toBe(200);
+    expect((await biz.post('/reopen')).status).toBe(200);
     const course = body<BoardBody>(await biz.get('')).data.courses.find((c) => c.label === 'BACHELOR OF COMMERCE Y2S2')!;
     expect((await biz.patch(`/courses/${course.id}`, { students: 40 })).status).toBe(200);
-    expect(body<BoardBody>(await biz.get('')).data.problems).toEqual([]);
+    expect(body<BoardBody>(await biz.get('')).data.notices.map((p) => p.code)).not.toContain('no_students');
   });
 
   it('saves two units under one code as two units, and updates both on a second upload', async () => {
