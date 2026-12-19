@@ -52,7 +52,7 @@ export const groupsSchema = z
         z
           .object({
             label: z.string().trim().max(50).default(''),
-            members: z.array(z.object({ courseId: id, students: z.number().int().min(1).max(5000).nullable().optional() }).strict()).min(1).max(50),
+            members: z.array(z.object({ courseId: id, students: z.number().int().min(0).max(5000).nullable().optional() }).strict()).min(1).max(50),
             ...groupFields,
           })
           .partial({ lecturerId: true, lectureHours: true, practicalHours: true, cfHours: true })
@@ -163,7 +163,7 @@ export const allocationSaveSchema = z
         lectureHours: hoursValue,
         practicalHours: hoursValue,
         cfHours: hoursValue,
-        members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(1).max(5000).nullable() }).strict()).min(1).max(200),
+        members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(0).max(5000).nullable() }).strict()).min(1).max(200),
       }).passthrough()).min(1).max(200),
     }).passthrough()).min(1).max(5000),
   })

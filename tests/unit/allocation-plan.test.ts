@@ -376,3 +376,86 @@ describe('subject combinations as classes', () => {
   });
 });
 
+
+describe('options as their own classes', () => {
+  const ba = readAllocationBlocks([
+    p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+    row('BACHELOR OF ARTS Y4S2 125 STUDENTS'),
+    row('COSL 423', 'Community Service Learning', '45', '0', '3', 'Dr. Eve Teacher (FT)', '0700000014'),
+    row('ENGLISH OPTION 40'),
+    row('ENGL 417', 'Functional Grammar', '45', '0', '3', 'Dr. Jo Linguist', '0700000019'),
+    // A subject's name alone, even with the class's year, is the next option, not a programme.
+    row('HISTORY Y4S2 40'),
+    row('HIST 421', 'The International Working-Class Movement II', '45', '0', '3', 'Dr. Ann Historian', '0700000050'),
+    row('KISWAHILI  58'),
+    row('KISW 411', 'Comparative Literature in Kiswahili', '45', '0', '3', 'Dr. Ben Mwalimu', '0700000051'),
+    row('ECONOMICS OPTION'),
+    row('ECON 442', 'Public Finance', '45', '0', '3', 'Dr. Cy Economist', '0700000052'),
+    row('MATHEMATICS OPTION/APPLIED'),
+    row('MATH 304', 'Complex Analysis I', '30', '30', '3', 'Dr. Dee Maths', '0700000053'),
+    row('MATH 326', 'Methods of Applied Mathematics I', '30', '30', '3', 'Dr. Dee Maths', '0700000053'),
+    row('STATISTICS'),
+    row('MATH 304', 'Complex Analysis I', '30', '30', '3', 'Dr. Dee Maths', '0700000053'),
+    row('MATH 342', 'Quality Control Methods', '45', '0', '3', 'Dr. Eli Stats', '0700000054'),
+  ]);
+  const plan = planAllocation(ba, [], []);
+  const name = new Map(plan.courses.map((c) => [c.key, `${c.programme} Y${c.year}S${c.semester}${c.subClass ? ` (${c.subClass})` : ''}`]));
+  const membersOf = (code: string) =>
+    plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => `${name.get(m.courseKey)}=${m.students ?? 'all'}`)).sort();
+
+  it('reads a subject\'s name with a number as an option, not a programme', () => {
+    expect(ba.cohorts).toHaveLength(1);
+    expect(ba.cohorts[0]!.optionStudents).toEqual({ ENGL: 40, HIST: 40, KISW: 58 });
+    expect(ba.rows.filter((r) => r.code.startsWith('MATH')).map((r) => [r.code, r.subject, r.track])).toEqual([
+      ['MATH 304', 'MATH', 'APP'], ['MATH 326', 'MATH', 'APP'], ['MATH 304', 'MATH', 'STAT'], ['MATH 342', 'MATH', 'STAT'],
+    ]);
+  });
+
+  it('makes each option of a class without groups a class of its own, a track of Mathematics too', () => {
+    expect(plan.courses.map((c) => [c.subClass, c.students])).toEqual([
+      ['', 125], ['ENGL', 40], ['HIST', 40], ['KISW', 58], ['ECON', 25], ['MATH APP', 13], ['MATH STAT', 12],
+    ]);
+    expect(membersOf('ENGL 417')).toEqual(['BACHELOR OF ARTS Y4S2 (ENGL)=all']);
+    expect(membersOf('HIST 421')).toEqual(['BACHELOR OF ARTS Y4S2 (HIST)=all']);
+    expect(membersOf('MATH 326')).toEqual(['BACHELOR OF ARTS Y4S2 (MATH APP)=all']);
+    expect(membersOf('MATH 342')).toEqual(['BACHELOR OF ARTS Y4S2 (MATH STAT)=all']);
+    // Listed under two tracks: both tracks' students.
+    expect(membersOf('MATH 304')).toEqual(['BACHELOR OF ARTS Y4S2 (MATH APP)=all', 'BACHELOR OF ARTS Y4S2 (MATH STAT)=all']);
+  });
+
+  it('keeps the option classes free for a common unit, counting the class once', () => {
+    expect(membersOf('COSL 423')).toEqual([
+      'BACHELOR OF ARTS Y4S2 (ECON)=0', 'BACHELOR OF ARTS Y4S2 (ENGL)=0', 'BACHELOR OF ARTS Y4S2 (HIST)=0',
+      'BACHELOR OF ARTS Y4S2 (KISW)=0', 'BACHELOR OF ARTS Y4S2 (MATH APP)=0', 'BACHELOR OF ARTS Y4S2 (MATH STAT)=0',
+      'BACHELOR OF ARTS Y4S2=all',
+    ]);
+  });
+
+  it('never gives an option to every group: one no combination takes is a class of its own; Mathematics tracks split its combinations', () => {
+    const bed = planAllocation(readAllocationBlocks([
+      p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+      row('BACHELOR OF EDUCATION(SCIENCE): Y3S2 N=200 INTAKE: SEP 2024 C:'),
+      row('Group G: MATH/PHY (60)'),
+      row('Group J: BIO/CHEM (40)'),
+      row('COMMON UNITS'),
+      row('EDCI 322', 'General Methods and Principles of Teaching', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+      row('MATHEMATICS OPTION'),
+      row('APPLIED OPTION'),
+      row('MATH 326', 'Methods of Applied Mathematics I', '30', '30', '3', 'Dr. Dee Maths', '0700000053'),
+      row('PURE OPTION'),
+      row('MATH 305', 'Algebra I', '30', '30', '3', 'Dr. Dee Maths', '0700000053'),
+      row('GERMANY OPTION'),
+      row('GERM 332', 'Intercultural Communication', '30', '15', '3.0', 'Ms. Wi German', '0700000055'),
+    ]), [], []);
+    const label = new Map(bed.courses.map((c) => [c.key, `${c.programme} (${c.subClass})`]));
+    const of = (code: string) => bed.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => label.get(m.courseKey))).sort();
+    expect(bed.courses.map((c) => [c.programme, c.subClass, c.students])).toEqual([
+      ['BED.MATH/PHYS', 'G APP', 30], ['BED.MATH/PHYS', 'G PURE', 30], ['BED.BIO/CHEM', 'J', 40],
+      ['BACHELOR OF EDUCATION (SCIENCE)', 'GERM', 100],
+    ]);
+    expect(of('MATH 326')).toEqual(['BED.MATH/PHYS (G APP)']);
+    expect(of('MATH 305')).toEqual(['BED.MATH/PHYS (G PURE)']);
+    expect(of('GERM 332')).toEqual(['BACHELOR OF EDUCATION (SCIENCE) (GERM)']);
+    expect(of('EDCI 322')).toEqual(['BED.BIO/CHEM (J)', 'BED.MATH/PHYS (G APP)', 'BED.MATH/PHYS (G PURE)']);
+  });
+});

@@ -58,6 +58,8 @@ export interface DocCohort {
   groups: DocGroup[];
   /** "(GROUP A1)" in the heading: this class is taught with that group of another class. */
   joinsGroup: string | null;
+  /** The students an option heading gives ("ENGLISH OPTION 40", "KISWAHILI 58"), by subject. */
+  optionStudents: Record<string, number>;
 }
 
 export interface DocRow {
@@ -79,6 +81,8 @@ export interface DocRow {
   part: 'common' | 'option';
   /** The option's subject ("GEO", "RELI"), when the row is under one. */
   subject: string | null;
+  /** A track of the subject the row is under ("APPLIED OPTION" of Mathematics: 'APP'), else null. */
+  track: string | null;
 }
 
 export interface AllocationDocument {
@@ -196,19 +200,50 @@ export function subjectsOf(combo: string): string[] {
     .filter(Boolean);
 }
 
-/** The subject an OPTION heading names: "GEOGRAPHY OPTION", "(PURE MATHEMATICS OPTION)", "HOMESCIENCE". */
-function optionSubject(text: string): string | null | undefined {
+const SUBJECT_NAMES: Array<[RegExp, string]> = [
+  [/MATH|STATISTICS/, 'MATH'], [/GEOGRAPHY/, 'GEO'], [/RELIGIO/, 'RELI'], [/HISTORY/, 'HIST'], [/ENGLISH/, 'ENGL'],
+  [/LITERATURE/, 'LITT'], [/BUSINESS/, 'BUST'], [/HOME\W*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
+  [/GERMAN/, 'GERM'], [/PHYSICAL\s+EDUCATION/, 'PE'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/\bIRE\b/, 'IRE'],
+  [/BIOLOGY/, 'BIO'], [/CHEMISTRY/, 'CHEM'], [/PHYSICS/, 'PHYS'], [/AGRICULTURE/, 'AGRI'],
+  [/ECONOMICS/, 'ECON'], [/SOCIOLOGY/, 'SOCI'],
+];
+
+/** A track of Mathematics: "APPLIED OPTION", "PURE OPTION", "STATISTICS". */
+const TRACKS: Array<[RegExp, string]> = [[/\bAPPLIED\b/, 'APP'], [/\bPURE\b/, 'PURE'], [/\bSTAT(?:ISTICS|S)?\b/, 'STAT']];
+
+export interface OptionHeading {
+  /** The subject, or null when the heading names none the reader knows. */
+  subject: string | null;
+  /** A track of the subject under way ("APPLIED OPTION" under MATHEMATICS OPTION), or of the one it names. */
+  track: string | null;
+  students: number | null;
+}
+
+/**
+ * An option heading: "GEOGRAPHY OPTION", "(PURE MATHEMATICS OPTION)", "HOMESCIENCE", "ENGLISH OPTION 40",
+ * "MATHEMATICS OPTION/APPLIED", and, under an option already (`within`) or before a class's first unit,
+ * a subject's name alone: "KISWAHILI 58", "HISTORY Y4S2 40", "STATISTICS". `current` is the
+ * subject of the option under way, for its tracks ("APPLIED OPTION" under Mathematics).
+ */
+export function optionHeading(text: string, current: string | null, within: boolean): OptionHeading | undefined {
   const t = text.toUpperCase();
-  if (/\bSPECIALI[SZ]ATION\b/.test(t)) return null;
-  const pairs: Array<[RegExp, string]> = [
-    [/MATH|STATISTICS/, 'MATH'], [/GEOGRAPHY/, 'GEO'], [/RELIGION/, 'RELI'], [/HISTORY/, 'HIST'], [/ENGLISH/, 'ENGL'],
-    [/LITERATURE/, 'LITT'], [/BUSINESS/, 'BUST'], [/HOME\s*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
-    [/GERMAN/, 'GERM'], [/PHYSICAL\s+EDUCATION/, 'PE'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/\bIRE\b/, 'IRE'],
-    [/BIOLOGY/, 'BIO'], [/CHEMISTRY/, 'CHEM'], [/PHYSICS/, 'PHYS'], [/AGRICULTURE/, 'AGRI'],
-  ];
+  if (/\bSPECIALI[SZ]ATION\b/.test(t)) return { subject: null, track: null, students: null };
+  const named = SUBJECT_NAMES.find(([re]) => re.test(t))?.[1] ?? null;
+  const counted = t.replace(/\([^)]*\)/g, (m) => (/^\(\s*\d{1,4}\s*\)$/.test(m) ? m : ' ')).replace(PHONES, ' ');
+  const n = /\b(\d{1,4})\b(?!.*\b\d)/.exec(counted.replace(/\bY(?:EAR)?\s*\d\s*S(?:EM(?:ESTER)?)?\s*\d\b/g, ' '));
+  const students = n && Number(n[1]) > 0 ? Number(n[1]) : null;
+  const track = TRACKS.find(([re]) => re.test(t))?.[1] ?? null;
   const isOption = /\bOPTION\b/.test(t) || /^\W*(HOME\s*SCIENCE|PHYSICAL EDUCATION AND SPORTS?|PURE MATHS)\W*$/.test(t);
-  if (!isOption) return undefined;
-  return pairs.find(([re]) => re.test(t))?.[1] ?? null;
+  // A subject's name and nothing else but a year, a number or a class rep: "KISWAHILI 58", "CHEMISTRY(Lilian 07…)".
+  const bare = t.replace(/\([^)]*\)/g, ' ').replace(/\bY(?:EAR)?\s*\d\s*S(?:EM(?:ESTER)?)?\s*\d\b/g, ' ').replace(/[^A-Z]+/g, ' ').trim();
+  const alone = within && named !== null && bare.length <= 30 && SUBJECT_NAMES.some(([re]) => re.test(bare))
+    && bare.split(' ').every((w) => w === 'AND' || w === 'SPORTS' || w === 'SCIENCE' || w === 'EDUCATION' || SUBJECT_NAMES.some(([re]) => re.test(w)) || TRACKS.some(([re]) => re.test(w)));
+  if (!isOption && !alone) return undefined;
+  // A track of Mathematics, under Mathematics or naming it: "APPLIED OPTION", "MATHEMATICS OPTION/APPLIED", "STATISTICS".
+  if (track && (current === 'MATH' || named === 'MATH')) return { subject: 'MATH', track, students };
+  // An option this reader doesn't know by name ("FILM OPTION"): its first word stands for it.
+  const own = named ?? (isOption ? (/^\W*([A-Z]{3,})/.exec(t.replace(/\bOPTION\b/, ''))?.[1]?.slice(0, 4) ?? null) : null);
+  return { subject: own, track: null, students };
 }
 
 /**
@@ -223,8 +258,10 @@ export function methodsSubject(title: string): string | null {
     [/RELIGIO/, 'RELI'], [/BUSINESS/, 'BUST'], [/HOME\W*SCIENCE/, 'HMSC'], [/COMPUTER/, 'COMP'], [/KISWAHILI/, 'KISW'],
     [/GERMAN/, 'GERM'], [/FRENCH/, 'FREN'], [/MUSIC/, 'MUSC'], [/PHYSICAL\s+EDUCATION|\bP\.?\s*E\b/, 'PE'],
     [/BIOLOGY/, 'BIO'], [/CHEMISTRY/, 'CHEM'], [/PHYSICS/, 'PHYS'], [/AGRICULTURE/, 'AGRI'],
+    [/ECONOMICS/, 'ECON'], [/SOCIOLOGY/, 'SOCI'],
   ];
-  return pairs.find(([re]) => re.test(t))?.[1] ?? null;
+  // A subject this reader doesn't know by name ("Arts and Craft Subject Methods"): its first word stands for it.
+  return pairs.find(([re]) => re.test(t))?.[1] ?? /^\W*([A-Z]{3,})/.exec(t)?.[1]?.slice(0, 4) ?? null;
 }
 
 // -- unit rows -------------------------------------------------------------------------------------
@@ -330,8 +367,9 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
   let inServicing = false;
   let sectionMode: CourseMode = 'regular';
   let cohort: DocCohort | null = null;
-  let part: DocRow['part'] = 'common';
+  let part = 'common' as DocRow['part'];
   let subject: string | null = null;
+  let track: string | null = null;
   let columns: Columns = DEFAULT_COLUMNS;
   let line = 0;
 
@@ -363,10 +401,21 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
       servicing: inServicing ? servicing : null,
       groups: [],
       joinsGroup: join ? join[1]!.toUpperCase() : null,
+      optionStudents: {},
     };
     doc.cohorts.push(cohort);
     part = 'common';
     subject = null;
+    track = null;
+  };
+
+  const setOption = (o: OptionHeading) => {
+    // A track keeps its subject; a subject's own heading starts it with no track.
+    const sameSubject = o.track !== null && o.subject === subject;
+    part = 'option';
+    subject = o.subject;
+    track = o.track;
+    if (o.subject && o.students && cohort && !sameSubject) (cohort).optionStudents[o.subject] = o.students;
   };
 
   for (const block of blocks) {
@@ -410,6 +459,7 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
         groupOf: codeAt.groupOf,
         part: methods ? 'option' : part,
         subject: methods ?? (part === 'option' ? (subject ?? CODE_SUBJECT[prefix] ?? null) : null),
+        track: !methods && part === 'option' && (subject ?? CODE_SUBJECT[prefix]) === 'MATH' ? track : null,
       });
       continue;
     }
@@ -442,6 +492,14 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     // A new part of the document ("POSTGRADUATE PROGRAMMES") ends an ODEL part unless it says ODEL itself.
     if (/\bPROGRAMMES\b/i.test(t) && !yearSemester(t)) {
       sectionMode = modeIn(t) ?? 'regular';
+      continue;
+    }
+    // Under an option, or before a class's first unit, a subject's name is the next option ("KISWAHILI 58",
+    // "HISTORY Y4S2 40": B.A. Y4S2's History option), not a programme.
+    const started = cohort !== null && (part === 'option' || !doc.rows.some((r) => r.cohortId === (cohort as DocCohort).id));
+    const bareOption = started && !PROGRAMME.test(t) ? optionHeading(t, subject, true) : undefined;
+    if (bareOption && bareOption.subject) {
+      setOption(bareOption);
       continue;
     }
     const ys = yearSemester(t);
@@ -485,10 +543,9 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
       subject = null;
       continue;
     }
-    const option = optionSubject(t);
+    const option = optionHeading(t, part === 'option' ? subject : null, false);
     if (option !== undefined) {
-      part = 'option';
-      subject = option;
+      setOption(option);
       continue;
     }
     if (PROGRAMME.test(t) && !NOT_PROGRAMME.test(t) && t.length <= 160) {

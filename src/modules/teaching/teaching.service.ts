@@ -238,6 +238,8 @@ export function problems(own: UnitRow[], all: UnitRow[], courses: Map<string, Co
         if (u.groups.length > 0) add('course_not_in_group', `${courseLabel(course)} takes ${u.code} but is in none of its groups.`, u);
         continue;
       }
+      // A class kept free by the unit's groups but counted with another (0 given) has nothing to add up.
+      if (members.every((m) => m.students === 0)) continue;
       const total = members.reduce((n, m) => n + studentsOf(m), 0);
       if (total !== course.students) {
         add('split_total', `${courseLabel(course)} has ${course.students} students, but ${u.code}'s groups have ${total} of them.`, u);
@@ -796,7 +798,7 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
       if (seen.has(m.courseId)) throw invalid(`${courseLabel(course)} is in ${name} twice.`);
       seen.add(m.courseId);
       const students = m.students ?? null;
-      if (students !== null && !(students >= 1 && students <= course.students)) {
+      if (students !== null && !(students >= 0 && students <= course.students)) {
         throw invalid(`${name}: ${courseLabel(course)} has ${course.students} students.`);
       }
       members.push({ courseId: m.courseId, students });

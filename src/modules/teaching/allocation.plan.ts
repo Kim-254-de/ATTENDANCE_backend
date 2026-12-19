@@ -17,6 +17,13 @@ import { lecturerKey, subjectsOf, type AllocationDocument, type DocCohort, type 
  *    to all of them together, an option only to the combinations taking the
  *    subject, so a student is kept free only for their own two subjects
  *    (user's decision, 2026-12-19);
+ *  - an option is taken only by its own students, never by every group: by the
+ *    combinations with the subject, or, when no combination has it or the class
+ *    has no groups (B.A., PGDE, an ODEL class), by a class of its own (sub-class
+ *    the subject: "ENGL", with the number its heading gives, "ENGLISH OPTION 40");
+ *    a Mathematics track ("APPLIED OPTION") is a class of its own within each
+ *    class taking Mathematics; the class's common units keep its option classes
+ *    free, counting none of their students twice (user's decision, 2026-12-19);
  *  - a unit row for a group ("EDFO 112 / Group A1") is that group's class;
  *  - an option's rows ("GEOGRAPHY OPTION", GEOG 120 Group A-G) are taken by
  *    the groups whose combinations have the subject, its students split
@@ -214,6 +221,13 @@ function comboProgramme(c: DocCohort, subjects: string[], programmes: Programme[
   return { code: `${family.slice(0, 63 - tail.length).trim()}.${tail}`, matched: false };
 }
 
+/** A sub-class of up to 10 letters, as SMARTTT and the Generator keep it: "G STAT", "ODEL ENGL". */
+const subClassOf = (parts: string[]): string => {
+  const kept = parts.filter(Boolean);
+  const spaced = kept.join(' ');
+  return spaced.length <= 10 ? spaced : kept.join('').slice(0, 10);
+};
+
 /** n shared over `parts`, adding up: 10 over 3 is 4, 3, 3. */
 const shares = (n: number | null, parts: number): Array<number | null> =>
   Array.from({ length: parts }, (_, i) => (n === null ? null : Math.max(1, Math.floor(n / parts) + (i < n % parts ? 1 : 0))));
@@ -229,6 +243,20 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
   const groupCourse = new Map<string, Map<string, string[]>>();
   /** The subjects a course's students take, for options: a combination's own, or its group's. */
   const subjectsOfCourse = new Map<string, string[]>();
+  /** The Mathematics track a course's students take ('APP'), when they're a track's class. */
+  const trackOfCourse = new Map<string, string>();
+  /** A class's options and their tracks, in the document's order: BED (ARTS) Y3S2 -> GERM: [], MATH: [APP, PURE, STAT]. */
+  const optionsOf = new Map<string, Map<string, string[]>>();
+  for (const r of doc.rows) {
+    if (r.part !== 'option' || !r.subject) continue;
+    const options = optionsOf.get(r.cohortId) ?? new Map<string, string[]>();
+    const tracks = options.get(r.subject) ?? [];
+    if (r.track && !tracks.includes(r.track)) tracks.push(r.track);
+    options.set(r.subject, tracks);
+    optionsOf.set(r.cohortId, options);
+  }
+  /** An option no combination of the class takes, or of a class without groups: its own classes, by subject. */
+  const optionCourses = new Map<string, Map<string, string[]>>();
   const sameRegular = (c: DocCohort, programme: string) =>
     doc.cohorts.some((o) => o !== c && o.mode !== c.mode && o.year === c.year && o.semester === c.semester && (matchProgramme(o.programmeName, programmes) ?? o.programmeName) === programme);
 
@@ -253,14 +281,38 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     return key;
   };
 
+  const addOptionCourses = (c: DocCohort, sub: string, subjects: string[]) => {
+    const options = optionsOf.get(c.id)!;
+    const all = options.size;
+    const own = new Map<string, string[]>();
+    for (const subject of subjects) {
+      const tracks = options.get(subject) ?? [];
+      // The option's number as its heading gives it, else an even share of the class.
+      const given = c.optionStudents[subject] ?? null;
+      const total = given ?? (c.students !== null ? Math.max(1, Math.floor(c.students / all)) : null);
+      const each = shares(total, Math.max(1, tracks.length));
+      const keys = (tracks.length ? tracks : ['']).map((track, i) => {
+        const key = addCourse(c, subClassOf([sub, subject, track]), each[i]!, given !== null && !tracks.length ? 'document' : 'shared');
+        subjectsOfCourse.set(key, [subject]);
+        if (track) trackOfCourse.set(key, track);
+        return key;
+      });
+      own.set(subject, keys);
+    }
+    if (own.size) optionCourses.set(c.id, own);
+  };
+
   for (const c of doc.cohorts) {
     const programme = fitProgramme(matchProgramme(c.programmeName, programmes) ?? c.programmeName);
     if (c.groups.length === 0) {
       // An ODEL class beside a regular one of the same programme, year and semester is a class of its own.
       const sub = c.mode === 'odel' && sameRegular(c, programme) ? 'ODEL' : '';
       courseKeysOf.set(c.id, [addCourse(c, sub, c.students, 'document')]);
+      // Its options (B.A.: English, History, ...): each a class of its own.
+      if (optionsOf.has(c.id)) addOptionCourses(c, sub, [...optionsOf.get(c.id)!.keys()]);
       continue;
     }
+    const mathTracks = optionsOf.get(c.id)?.get('MATH') ?? [];
     const known = c.groups.reduce((n, g) => n + (g.students ?? 0), 0);
     const unknown = c.groups.filter((g) => g.students === null).length;
     const share = c.students !== null && unknown > 0 && c.students > known ? Math.max(1, Math.floor((c.students - known) / unknown)) : null;
@@ -279,10 +331,17 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       const others = g.combos.filter((x) => new Set(subjectsOf(x)).size < 2);
       const parts = pairs.length + (others.length ? 1 : 0);
       const each = shares(total, parts);
-      const keys = pairs.map((subjects, i) => {
-        const key = addCourse(c, g.label, each[i]!, 'shared', comboProgramme(c, subjects, programmes, matched));
-        subjectsOfCourse.set(key, subjects);
-        return key;
+      const keys = pairs.flatMap((subjects, i) => {
+        const combo = comboProgramme(c, subjects, programmes, matched);
+        // A combination with Mathematics, whose option has tracks: a class per track ("G APP", "G STAT").
+        const tracks = subjects.includes('MATH') ? mathTracks : [];
+        const parts = shares(each[i]!, Math.max(1, tracks.length));
+        return (tracks.length ? tracks : ['']).map((track, j) => {
+          const key = addCourse(c, subClassOf([g.label, track]), parts[j]!, 'shared', combo);
+          subjectsOfCourse.set(key, subjects);
+          if (track) trackOfCourse.set(key, track);
+          return key;
+        });
       });
       if (others.length) {
         const key = addCourse(c, g.label, each[parts - 1]!, 'shared');
@@ -293,6 +352,9 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     }
     groupCourse.set(c.id, map);
     courseKeysOf.set(c.id, [...new Set([...map.values()].flat())]);
+    // An option no group's combinations take (German, when no group lists it): a class of its own.
+    const untaken = [...(optionsOf.get(c.id)?.keys() ?? [])].filter((s) => !c.groups.some((g) => g.subjects.includes(s)));
+    if (untaken.length) addOptionCourses(c, '', untaken);
   }
   for (const course of courses) {
     if (course.students === null) {
@@ -357,7 +419,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
   // -- each row as a class of its unit --
   const rowsByUnitCohort = new Map<string, DocRow[]>();
   for (const r of doc.rows) {
-    const k = `${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`;
+    const k = `${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}|${r.track ?? ''}`;
     rowsByUnitCohort.set(k, [...(rowsByUnitCohort.get(k) ?? []), r]);
   }
   const candidates: Candidate[] = [];
@@ -366,7 +428,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     const c = cohorts.get(r.cohortId)!;
     const subs = groupCourse.get(c.id);
     const whole = (keys: string[]) => keys.map((courseKey) => ({ courseKey, students: null }));
-    const siblings = rowsByUnitCohort.get(`${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}`)!;
+    const siblings = rowsByUnitCohort.get(`${unitOf(r)}|${r.cohortId}|${r.part}|${r.subject ?? ''}|${r.track ?? ''}`)!;
     const partLabels = [...new Set(siblings.map((s) => s.group ?? ''))];
     const groupsInPart = partLabels.length;
     const place = partLabels.indexOf(r.group ?? '');
@@ -387,13 +449,22 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       const starts = [...subs.keys()].filter((l) => l.startsWith(label));
       return starts.length === 1 ? subs.get(starts[0]!)! : null;
     };
-    // A group's courses taking a subject: its combinations with it (all of them when none has it).
-    const taking = (keys: string[], subject: string | null): string[] => {
+    // A group's courses taking a subject: its combinations with it (all of them when none has it),
+    // of the row's track when it's under one.
+    const taking = (keys: string[], subject: string | null, track: string | null = null): string[] => {
       if (!subject) return keys;
       const some = keys.filter((k) => subjectsOfCourse.get(k)?.includes(subject));
-      return some.length ? some : keys;
+      const onTrack = track ? some.filter((k) => !trackOfCourse.has(k) || trackOfCourse.get(k) === track) : some;
+      return onTrack.length ? onTrack : some.length ? some : keys;
     };
-    if (r.groupOf && ownGroup(r.groupOf)) {
+    const ownOption = r.part === 'option' && r.subject ? optionCourses.get(c.id)?.get(r.subject) : undefined;
+    const optionKeys = [...(optionCourses.get(c.id)?.values() ?? [])].flat();
+    if (ownOption && !(r.groupOf && ownGroup(r.groupOf))) {
+      // An option that is a class of its own (B.A.'s English; German no group lists).
+      const targets = taking(ownOption, r.subject, r.track);
+      members = r.group ? split(targets) : whole(targets);
+      shared = Boolean(r.group) && groupsInPart > 1;
+    } else if (r.groupOf && ownGroup(r.groupOf)) {
       members = whole(taking(ownGroup(r.groupOf)!, r.part === 'option' ? r.subject : null));
     } else if (r.part === 'option' && r.subject && subs) {
       const takes = c.groups.filter((g) => g.subjects.includes(r.subject!));
@@ -404,9 +475,9 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       const allNamed = siblings.every((s) => takesNamed(s.group));
       const named = allNamed ? takesNamed(r.group) : undefined;
       if (named) {
-        members = whole(taking(subs.get(named.label)!, r.subject));
+        members = whole(taking(subs.get(named.label)!, r.subject, r.track));
       } else {
-        const targets = takes.length ? takes.flatMap((g) => taking(subs.get(g.label)!, r.subject)) : [...subs.values()].flat();
+        const targets = takes.length ? takes.flatMap((g) => taking(subs.get(g.label)!, r.subject, r.track)) : [...subs.values()].flat();
         if (!takes.length && !optionsWarned.has(`${c.id}|${r.subject}`)) {
           optionsWarned.add(`${c.id}|${r.subject}`);
           warnings.push({ line: r.line, code: 'no_option_groups', message: `No group of ${c.programmeName} Y${c.year}S${c.semester} lists ${r.subject}: ${r.code} is given to every group. Check its classes.` });
@@ -417,7 +488,7 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
     } else if (ownGroup(r.group)) {
       members = whole(taking(ownGroup(r.group)!, r.part === 'option' ? r.subject : null));
     } else if (r.group) {
-      members = split(courseKeysOf.get(c.id)!);
+      members = [...split(courseKeysOf.get(c.id)!), ...optionKeys.map((courseKey) => ({ courseKey, students: 0 }))];
       shared = groupsInPart > 1;
     } else if (subs) {
       // A class with groups, and the unit also listed for some of them ("EDCI 322 Group A" ... "Group L",
@@ -431,7 +502,8 @@ export function planAllocation(doc: AllocationDocument, programmes: Programme[],
       const rest = all.filter((k) => !listedFor.has(k));
       members = whole(taking(rest.length ? rest : all, r.part === 'option' ? r.subject : null));
     } else {
-      members = whole(courseKeysOf.get(c.id)!);
+      // The whole class; its option classes are kept free then too, their students counted once (0 here).
+      members = [...whole(courseKeysOf.get(c.id)!), ...optionKeys.map((courseKey) => ({ courseKey, students: 0 }))];
     }
     candidates.push({
       unit: unitOf(r), cohortId: c.id, label: r.group ?? '', lecturerKey: r.lecturer?.key ?? null, lecturerNote: r.lecturerNote,
