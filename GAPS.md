@@ -347,3 +347,13 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** no endpoint or field changes. Those headings and spellings are read (BOTA/ZOOL/BIOL, CHEM and PHYS codes count as BIO, CHEM and PHYS when no heading says), so such a unit goes only to the groups whose combinations take the subject.
 - **Frontend:** nothing needed.
 - **Done when:** the departments concerned upload their documents again and publish; the Director imports published departments.
+
+### F-28 · High · Each subject combination of a B.Ed group is its own class; methods units go to their subject
+- **Raised:** 2026-12-19, backend   **Status:** done (backend branch feature/combination-classes)
+- **What changed (allocation upload, `POST /departments/teaching/allocation/read`):** no fields change.
+  - A group line with subject combinations ("Group C: GEO/HIST, GEO/RELI (170)") gives one course per combination, programme `BED.GEOG/HIST`, `BED.GEOG/RELI` (SMARTTT's own code when SMARTTT has one with those subjects, e.g. `BED.BUST/ RELI`), sub-class the group's letter, the group's number shared evenly (`studentsFrom: 'shared'`). What isn't a combination ("ECDE", "AGED") stays as a course of the class's programme with the letter. A group with no combinations is one course, as before.
+  - The group's common units take all its combinations together; an option, or a row naming a group, takes only the combinations with the subject.
+  - A teaching-methods unit ("Geography Subject Methods", "Methods of Teaching Biology") is taken only by the combinations of its subject, wherever the document lists it.
+  - Why: a group of ten combinations was one class, so the Generator kept it free for every option of every combination (132 hours a week).
+- **Frontend:** the review and Courses tab show more courses (one per combination). Nothing else needed.
+- **Done when:** Education (and departments listing B.Ed groups with combinations) upload again and publish; the Director imports published departments.

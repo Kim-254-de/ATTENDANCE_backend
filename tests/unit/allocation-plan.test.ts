@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentBlock } from '../../src/modules/teaching/exam-list.read.js';
-import { codeCell, lecturerOf, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
+import { codeCell, lecturerOf, methodsSubject, readAllocationBlocks, studentsIn } from '../../src/modules/teaching/allocation.read.js';
 import { fitProgramme, planAllocation, weeklyHoursOf } from '../../src/modules/teaching/allocation.plan.js';
 
 /**
@@ -185,36 +185,42 @@ describe('an Education allocation', () => {
     expect(doc.skipped.map((s) => s.code)).toEqual(['EDCI 352']);
   });
 
-  it('makes each group a class, giving groups with no number an even share of the rest', () => {
-    const groups = plan.courses.filter((c) => c.cohortId === 'c1').map((c) => [c.subClass, c.students, c.studentsFrom]);
-    // 600 - 165 - 176 = 259 over C1 and U1.
-    expect(groups).toEqual([['A1', 165, 'document'], ['B', 176, 'document'], ['C1', 129, 'shared'], ['U1', 129, 'shared']]);
+  it('makes each subject combination of a group a class, sharing the group\'s students evenly', () => {
+    const groups = plan.courses.filter((c) => c.cohortId === 'c1').map((c) => [c.programme, c.subClass, c.students, c.studentsFrom]);
+    // 600 - 165 - 176 = 259 over C1 and U1; each group's number over its combinations. What isn't a
+    // combination (A1's ECDE) stays as the group, with its share.
+    expect(groups).toEqual([
+      ['BED.ENG/LIT', 'A1', 83, 'shared'], ['BACHELOR OF EDUCATION (ARTS)', 'A1', 82, 'shared'],
+      ['BED.KISW/RELI', 'B', 88, 'shared'], ['BED.PE/RELI', 'B', 88, 'shared'],
+      ['BED.GEOG/HIST', 'C1', 129, 'shared'],
+      ['BED.KISW/RELI', 'U1', 65, 'shared'], ['BED.RELI/COMP', 'U1', 64, 'shared'],
+    ]);
     expect(plan.warnings.filter((w) => w.code === 'needs_year')).toHaveLength(1);
   });
 
-  it('gives a common unit to each group, with the class taught with group A1 joining it', () => {
+  it('gives a common unit to each group, all its combinations together, with the class taught with group A1 joining it', () => {
     expect(groupsOf(plan, 'EDFO 112')).toEqual([
-      { label: 'A1', lecturer: 'eveteacher', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)', 'BACHELOR OF EDUCATION IN EARLY CHILDHOOD DEVELOPMENT EDUCATION Y1S2'] },
-      { label: 'B', lecturer: 'fredtutor', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)'] },
-      { label: 'C1', lecturer: 'ginalecturer', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (C1)'] },
+      { label: 'A1', lecturer: 'eveteacher', note: '', members: ['BED.ENG/LIT Y1S2 (A1)', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)', 'BACHELOR OF EDUCATION IN EARLY CHILDHOOD DEVELOPMENT EDUCATION Y1S2'] },
+      { label: 'B', lecturer: 'fredtutor', note: '', members: ['BED.KISW/RELI Y1S2 (B)', 'BED.PE/RELI Y1S2 (B)'] },
+      { label: 'C1', lecturer: 'ginalecturer', note: '', members: ['BED.GEOG/HIST Y1S2 (C1)'] },
       // "Group U" is the heading's U1.
-      { label: 'U', lecturer: 'eveteacher', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)'] },
+      { label: 'U', lecturer: 'eveteacher', note: '', members: ['BED.KISW/RELI Y1S2 (U1)', 'BED.RELI/COMP Y1S2 (U1)'] },
       // The ODEL class is a class of its own, beside the regular one.
       { label: 'A', lecturer: 'kimdistance', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (ODEL)'] },
     ]);
-    expect(groupsOf(plan, 'EDCI 101')).toEqual([{ label: 'A1', lecturer: null, note: 'DECIA', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
+    expect(groupsOf(plan, 'EDCI 101')).toEqual([{ label: 'A1', lecturer: null, note: 'DECIA', members: ['BED.ENG/LIT Y1S2 (A1)', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
   });
 
-  it('splits an option\'s groups evenly over the groups taking the subject', () => {
-    // RELI is in B and U1: each of the option's two groups takes half of each.
+  it('splits an option\'s groups evenly over the combinations taking the subject', () => {
+    // RELI is in all four combinations of B and U1: each of the option's two groups takes half of each.
     expect(groupsOf(plan, 'RELI 103')).toEqual([
-      { label: 'A', lecturer: 'halpastor', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)=88', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)=65'] },
-      // Shares that add up: U1's 129 is 65 and 64.
-      { label: 'B', lecturer: 'idascholar', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (B)=88', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (U1)=64'] },
+      { label: 'A', lecturer: 'halpastor', note: '', members: ['BED.KISW/RELI Y1S2 (B)=44', 'BED.PE/RELI Y1S2 (B)=44', 'BED.KISW/RELI Y1S2 (U1)=33', 'BED.RELI/COMP Y1S2 (U1)=32'] },
+      // Shares that add up: 65 is 33 and 32.
+      { label: 'B', lecturer: 'idascholar', note: '', members: ['BED.KISW/RELI Y1S2 (B)=44', 'BED.PE/RELI Y1S2 (B)=44', 'BED.KISW/RELI Y1S2 (U1)=32', 'BED.RELI/COMP Y1S2 (U1)=32'] },
     ]);
     expect(plan.units.find((u) => u.code === 'RELI 103')!.groups.every((g) => g.shared)).toBe(true);
-    // A group named in brackets takes that group only.
-    expect(groupsOf(plan, 'ENGL 103')).toEqual([{ label: 'A', lecturer: 'jolinguist', note: '', members: ['BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
+    // A group named in brackets takes that group only, its combinations taking the subject.
+    expect(groupsOf(plan, 'ENGL 103')).toEqual([{ label: 'A', lecturer: 'jolinguist', note: '', members: ['BED.ENG/LIT Y1S2 (A1)'] }]);
   });
 
   it('knows a lecturer already on the list by name', () => {
@@ -319,12 +325,54 @@ describe('science options', () => {
     ]);
     const plan = planAllocation(doc, [], []);
     const classesOf = (code: string) => {
-      const sub = new Map(plan.courses.map((c) => [c.key, c.subClass]));
+      const sub = new Map(plan.courses.map((c) => [c.key, `${c.programme} (${c.subClass})`]));
       return plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => sub.get(m.courseKey))).sort();
     };
-    expect(classesOf('EDCI 321')).toEqual(['F', 'G', 'J']);
-    expect(classesOf('BOTA 322')).toEqual(['F']);
-    expect(classesOf('CHEM 313')).toEqual(['F', 'J']);
-    expect(classesOf('PHYS 326')).toEqual(['F', 'G']);
+    expect(classesOf('EDCI 321')).toEqual(['BED.BIO/CHEM (F)', 'BED.BIO/PHYS (F)', 'BED.MATH/CHEM (J)', 'BED.MATH/PHYS (G)']);
+    expect(classesOf('BOTA 322')).toEqual(['BED.BIO/CHEM (F)', 'BED.BIO/PHYS (F)']);
+    expect(classesOf('CHEM 313')).toEqual(['BED.BIO/CHEM (F)', 'BED.MATH/CHEM (J)']);
+    expect(classesOf('PHYS 326')).toEqual(['BED.BIO/PHYS (F)', 'BED.MATH/PHYS (G)']);
   });
 });
+
+describe('subject combinations as classes', () => {
+  const doc = readAllocationBlocks([
+    p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+    row('BACHELOR OF EDUCATION(ARTS): Y3S2 N=200 INTAKE: SEP 2024 C:'),
+    row('Group C: GEO/BUST, GEO/HIST, BUST/RELI (90)'),
+    row('Group D: KISW/RELI (110)'),
+    row('COMMON UNITS'),
+    row('EDCI 322 Group C', 'General Methods and Principles of Teaching', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+    row('EDCI 337 Group C', 'Geography Subject Methods', '30', '15', '3.0', 'Dr. Eve Teacher (FT)', '0700000014'),
+    row('EDCI 333', 'Religious Education Subject Methods', '30', '15', '3.0', 'Ida Scholar', '0700000018'),
+  ]);
+  // SMARTTT spells one combination its own way: its code is kept.
+  const plan = planAllocation(doc, [{ code: 'BED.BUST/ RELI', name: 'BED.BUST/ RELI' }], []);
+  const classesOf = (code: string) => {
+    const name = new Map(plan.courses.map((c) => [c.key, `${c.programme} (${c.subClass})=${c.students}`]));
+    return plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => name.get(m.courseKey))).sort();
+  };
+
+  it('makes each combination a class, under SMARTTT\'s code when it has one', () => {
+    expect(plan.courses.map((c) => [c.programme, c.subClass, c.students, c.programmeMatched])).toEqual([
+      ['BED.GEOG/BUST', 'C', 30, false], ['BED.GEOG/HIST', 'C', 30, false], ['BED.BUST/ RELI', 'C', 30, true],
+      ['BED.KISW/RELI', 'D', 110, false],
+    ]);
+  });
+
+  it('gives a teaching-methods unit only to the combinations of its subject', () => {
+    expect(classesOf('EDCI 322')).toEqual(['BED.BUST/ RELI (C)=30', 'BED.GEOG/BUST (C)=30', 'BED.GEOG/HIST (C)=30']);
+    expect(classesOf('EDCI 337')).toEqual(['BED.GEOG/BUST (C)=30', 'BED.GEOG/HIST (C)=30']);
+    expect(classesOf('EDCI 333')).toEqual(['BED.BUST/ RELI (C)=30', 'BED.KISW/RELI (D)=110']);
+  });
+
+  it('reads the subject of a methods unit from its title', () => {
+    expect(methodsSubject('Literature in English Subject Methods')).toBe('LITT');
+    expect(methodsSubject('English Language Subject Methods')).toBe('ENGL');
+    expect(methodsSubject('Methods of Teaching Biology')).toBe('BIO');
+    expect(methodsSubject('Home-science Subject Methods')).toBe('HMSC');
+    expect(methodsSubject('P.E and Sports subject methods')).toBe('PE');
+    expect(methodsSubject('General Methods and Principles of Teaching')).toBeNull();
+  });
+});
+
