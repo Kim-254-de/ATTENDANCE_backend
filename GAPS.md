@@ -292,3 +292,9 @@ Use `B-` for items the backend should act on, and `F-` for items the frontend sh
 - **What changed:** `DELETE /departments/teaching/allocation?term=<id>[&lecturers=1]` -> `{ units, kept: [code], courses, lecturers }`: removes the department's units (with their groups) for the term, and its classes no unit takes any more; with `lecturers=1` also the lecturers on its list who no longer teach, set a paper or invigilate (in any term). Units an exam paper or practical uses stay (`kept`). 409 TEACHING_PUBLISHED while the list is published.
 - **Why it matters:** a "Remove allocation" button on the Teaching page, next to "Upload allocation document", with a confirm.
 - **Done when:** nothing further.
+
+### F-20 · High · Missing numbers of students and shares that don't add up no longer hold up publishing
+- **Raised:** 2026-12-19, backend   **Status:** done (ATTENDANCE_fronted, branch fix/publish-with-gaps)
+- **What changed:** `no_students` and `split_total` moved from `problems` to `notices` (with `no_lecturer`, `no_staff_number`): listed, but `POST /publish` no longer refuses them. User's decision: after an allocation upload the department must be able to publish to the Director.
+- **Why it matters:** the notices heading should say "things to add later", not only lecturers and staff numbers.
+- **Done when:** both January-April 2027 documents publish straight after upload (checked: 200 for both).

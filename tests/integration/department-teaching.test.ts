@@ -195,7 +195,9 @@ describe('a department enters, publishes and the Generator reads it', () => {
       ['GR A', 50, 'Dr. Peter Kamami (FT)'],
       ['GR B', 100, 'Jane Otieno (PT)'],
     ]);
-    expect(b.problems.map((p) => p.code)).toEqual(['split_total']);
+    // Shares that don't add up don't hold up publishing: a notice to put right later.
+    expect(b.problems).toEqual([]);
+    expect(b.notices.map((p) => p.code)).toEqual(['split_total']);
 
     const fixed = await cs.put(`/units/${unitId}/groups`, {
       groups: [

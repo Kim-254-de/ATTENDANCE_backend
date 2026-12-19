@@ -168,11 +168,12 @@ export interface Problem {
 }
 
 /**
- * What a department may still add after publishing (user's decision, 2026-12-19): a group's
- * lecturer and a lecturer's staff number. The Director can timetable a class without them, and
- * the department publishes again once they're in.
+ * What a department may still add after publishing (user's decisions, 2026-12-19): a group's
+ * lecturer, a lecturer's staff number, a class's number of students, and group shares that don't
+ * add up to the class (an uploaded allocation often leaves these). The department publishes
+ * again once they're in; until then the Director sizes rooms on what it has.
  */
-const LATER = new Set(['no_lecturer', 'no_staff_number']);
+const LATER = new Set(['no_lecturer', 'no_staff_number', 'no_students', 'split_total']);
 export const blocking = (found: Problem[]): Problem[] => found.filter((p) => !LATER.has(p.code));
 export const notices = (found: Problem[]): Problem[] => found.filter((p) => LATER.has(p.code));
 
