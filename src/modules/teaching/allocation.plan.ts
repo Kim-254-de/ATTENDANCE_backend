@@ -26,10 +26,17 @@ import { codeSubject, lecturerKey, subjectsOf, type AllocationDocument, type Doc
  *    free, counting none of their students twice (user's decision, 2026-12-19);
  *  - a unit row for a group ("EDFO 112 / Group A1") is that group's class;
  *  - an option's rows ("GEOGRAPHY OPTION", GEOG 120 Group A-G) are taken by
- *    the groups whose combinations have the subject, its students split
- *    evenly over the option's groups (the department may type the numbers);
+ *    the groups whose combinations have the subject, each combination in one
+ *    of the option's groups, a big one shared over several only when the
+ *    groups outnumber the classes (the department may type the numbers);
  *  - the same unit with the same lecturer under several classes is one class
- *    of all of them, at one time, in a room for all of them;
+ *    of all of them, at one time, in a room for all of them; so is a group
+ *    named alike with the same lecturer in two documents (the teaching
+ *    department's and the students' department's listing);
+ *  - a class a unit splits over several groups (Agricultural Education's A and
+ *    B in every unit) is that many streams, each in one group of such a unit
+ *    and all of them in the units the class takes whole (user's rule,
+ *    2026-12-24);
  *  - a class heading saying "(GROUP A1)" is taught with group A1;
  *  - a lecturer cell naming a department leaves the class without a lecturer.
  */
@@ -344,6 +351,124 @@ function withoutPointers(doc: AllocationDocument): AllocationDocument {
       why: `It only names who teaches it (${r.lecturerNote.trim()}); the unit is listed group by group for the class.`,
     }))],
   };
+}
+
+/**
+ * The groups of an option or a split unit ("HIST 131 Group A" ... "Group G" for the 1,800 students of
+ * B.Ed Y1S2 taking History) divide the classes taking it: a student sits in one of them. Each class goes
+ * to one group, the largest first to the group with the fewest students so far, so a class isn't kept
+ * for all seven. With more groups than classes, a big class is shared over several groups, each a part
+ * of its students, so no group is left empty (user's rule, 2026-12-24: R1 of the January-April 2027
+ * requirements). Classes kept free with 0 students (an option's link to its class) are left as they are.
+ */
+function divideShared(groups: Candidate[], studentsOf: (key: string) => number | null): void {
+  if (groups.length < 2) return;
+  const counted = (g: Candidate) => g.members.filter((m) => m.students !== 0);
+  const classes = [...new Set(groups.flatMap((g) => counted(g).map((m) => m.courseKey)))];
+  // Only classes the groups share; a class one group alone has stays there.
+  const sharedKeys = classes.filter((k) => groups.filter((g) => counted(g).some((m) => m.courseKey === k)).length > 1);
+  if (sharedKeys.length === 0) return;
+  const size = (k: string) => studentsOf(k) ?? 1;
+  const order = [...sharedKeys].sort((a, b) => size(b) - size(a) || a.localeCompare(b));
+  const own = (g: Candidate) => counted(g).filter((m) => !sharedKeys.includes(m.courseKey));
+  const takes = new Map(groups.map((g) => [g, new Set(counted(g).map((m) => m.courseKey))]));
+  const groupsOf = new Map<string, Candidate[]>(order.map((k) => [k, []]));
+  const load = new Map(groups.map((g) => [g, own(g).reduce((n, m) => n + (m.students ?? size(m.courseKey)), 0)]));
+  const give = (g: Candidate, k: string) => {
+    groupsOf.get(k)!.push(g);
+    load.set(g, load.get(g)! + size(k));
+  };
+  // First every group gets a class: one of its own, else the biggest it shares not yet placed,
+  // else the one with the most students per group so far (a big class split over several groups).
+  for (const g of groups) {
+    if (own(g).length) continue;
+    const mine = order.filter((k) => takes.get(g)!.has(k));
+    if (mine.length === 0) continue;
+    const unplaced = mine.find((k) => groupsOf.get(k)!.length === 0);
+    give(g, unplaced ?? [...mine].sort((a, b) => size(b) / groupsOf.get(b)!.length - size(a) / groupsOf.get(a)!.length)[0]!);
+  }
+  // Then each class not yet placed goes to the group taking it with the fewest students.
+  for (const k of order) {
+    if (groupsOf.get(k)!.length) continue;
+    const pool = groups.filter((g) => takes.get(g)!.has(k));
+    give([...pool].sort((a, b) => load.get(a)! - load.get(b)! || groups.indexOf(a) - groups.indexOf(b))[0]!, k);
+  }
+  const placed = new Map<Candidate, PlanMember[]>(groups.map((g) => [g, []]));
+  for (const k of order) {
+    const gs = groupsOf.get(k)!;
+    const share = shares(studentsOf(k), gs.length);
+    gs.forEach((g, i) => placed.get(g)!.push({ courseKey: k, students: gs.length === 1 ? null : share[i]! }));
+  }
+  // An option class kept free (0 students) by every group: its students sit in one of them, so it is
+  // kept free for one, the groups taking turns, not for all of them.
+  const freeFor = new Map<string, Candidate>();
+  const turns = new Map(groups.map((g) => [g, 0]));
+  for (const k of [...new Set(groups.flatMap((g) => g.members.filter((m) => m.students === 0).map((m) => m.courseKey)))].sort()) {
+    const pool = groups.filter((g) => g.members.some((m) => m.courseKey === k && m.students === 0));
+    if (pool.length < 2) continue;
+    const g = [...pool].sort((a, b) => turns.get(a)! - turns.get(b)! || groups.indexOf(a) - groups.indexOf(b))[0]!;
+    freeFor.set(k, g);
+    turns.set(g, turns.get(g)! + 1);
+  }
+  for (const g of groups) {
+    const kept = g.members.filter((m) => (m.students === 0 ? (freeFor.get(m.courseKey) ?? g) === g : !sharedKeys.includes(m.courseKey)));
+    g.members = [...kept, ...placed.get(g)!];
+  }
+}
+
+/** A class in several groups of one unit, each with a part of its students, as streams: see planAllocation. */
+function splitIntoStreams(kept: Candidate[], courses: PlanCourse[], byKey: Map<string, PlanCourse>): void {
+  // Per class, the groups of each unit holding a part of it, in the document's order.
+  const parts = new Map<string, Map<string, Candidate[]>>();
+  for (const g of kept) {
+    for (const m of g.members) {
+      if (m.students === null || m.students === 0) continue;
+      const units = parts.get(m.courseKey) ?? new Map<string, Candidate[]>();
+      units.set(g.unit, [...(units.get(g.unit) ?? []), g]);
+      parts.set(m.courseKey, units);
+    }
+  }
+  for (const [key, units] of parts) {
+    const course = byKey.get(key);
+    const streams = Math.max(...[...units.values()].map((gs) => gs.length));
+    if (!course || streams < 2) continue;
+    const each = shares(course.students, streams);
+    const subs = each.map((n, i) => {
+      const sub: PlanCourse = { ...course, key: `${key}#${i + 1}`, subClass: subClassOf([course.subClass, `${i + 1}`]), students: n, studentsFrom: course.studentsFrom === 'missing' ? 'missing' : 'shared' };
+      byKey.set(sub.key, sub);
+      return sub;
+    });
+    courses.splice(courses.indexOf(course), 1, ...subs);
+    byKey.delete(key);
+    for (const g of kept) {
+      const m = g.members.find((x) => x.courseKey === key);
+      if (!m) continue;
+      const split = units.get(g.unit);
+      let taken: PlanMember[];
+      if (split && split.length > 1 && m.students !== 0) {
+        // Stream i to the group at its place among the unit's groups holding the class.
+        const at = split.indexOf(g);
+        taken = subs.filter((_, i) => Math.floor((i * split.length) / streams) === at).map((s) => ({ courseKey: s.key, students: null }));
+      } else {
+        taken = subs.map((s) => ({ courseKey: s.key, students: m.students === 0 ? 0 : m.students === null ? null : Math.max(1, Math.round((m.students * (s.students ?? 1)) / Math.max(1, course.students ?? streams))) }));
+      }
+      g.members = g.members.flatMap((x) => (x === m ? taken : [x]));
+    }
+  }
+}
+
+/** Groups that share a class, as sets: two documents' own splits of one unit stay apart. */
+function linked(groups: Candidate[]): Candidate[][] {
+  const counted = (g: Candidate) => g.members.filter((m) => m.students !== 0).map((m) => m.courseKey);
+  const sets: Candidate[][] = [];
+  for (const g of groups) {
+    const mine = new Set(counted(g));
+    const touching = sets.filter((set) => set.some((o) => counted(o).some((k) => mine.has(k))));
+    const merged = [g, ...touching.flat()];
+    for (const t of touching) sets.splice(sets.indexOf(t), 1);
+    sets.push(merged);
+  }
+  return sets.map((set) => groups.filter((g) => set.includes(g)));
 }
 
 export function planAllocation(read: AllocationDocument, programmes: Programme[], ownLecturers: Array<{ id: string; fullName: string }>): AllocationPlan {
@@ -669,6 +794,17 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
       again.lecturerKey ??= cand.lecturerKey;
       continue;
     }
+    // The same group of a unit, named alike and with the same lecturer, under another class: the
+    // teaching department's listing and the students' department's ("MATH 201 / Group C" in both,
+    // one for B.Ed MATH/BUST, the other for the other Mathematics combinations). One group for all
+    // of them, not a second "C-2" the lecturer would teach again (R2, user's rule 2026-12-24).
+    if (cand.label && cand.lecturerKey) {
+      const same = kept.find((k) => k.unit === cand.unit && k.label === cand.label && k.lecturerKey === cand.lecturerKey && !k.cohorts.has(cand.cohortId));
+      if (same) {
+        mergeInto(same, cand);
+        continue;
+      }
+    }
     // The same row twice under one class.
     const twice = kept.find((k) => k.unit === cand.unit && k.cohorts.has(cand.cohortId) && k.label === cand.label && k.cohorts.size === 1
       && k.members.length === cand.members.length && k.members.every((m, i) => m.courseKey === cand.members[i]!.courseKey));
@@ -695,6 +831,18 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
     }
     kept.push({ ...cand, members: [...cand.members], lines: [...cand.lines], cohorts: new Set(cand.cohorts) });
   }
+
+  // -- a unit's groups divide the classes they share: each class to one group (an option's groups,
+  // or a unit listed in groups A and B each for all of a class's combinations) --
+  for (const unitKey of new Set(kept.map((k) => k.unit))) {
+    for (const set of linked(kept.filter((k) => k.unit === unitKey))) divideShared(set, studentsOf);
+  }
+
+  // -- a class a unit splits over several of its groups (Agricultural Education Y2S2's groups A and
+  // B in every unit): that many streams, each a class of its own. Stream 1 takes the first such group
+  // of each unit, stream 2 the second; every stream takes the units given to the whole class, so no
+  // class is kept for every group of a unit (user's rule, 2026-12-24) --
+  splitIntoStreams(kept, courses, byKey);
 
   // -- units, their groups named --
   const units: PlanUnit[] = [];

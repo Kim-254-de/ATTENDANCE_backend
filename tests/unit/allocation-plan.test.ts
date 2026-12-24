@@ -211,12 +211,12 @@ describe('an Education allocation', () => {
     expect(groupsOf(plan, 'EDCI 101')).toEqual([{ label: 'A1', lecturer: null, note: 'DECIA', members: ['BED.ENG/LIT Y1S2 (A1)', 'BACHELOR OF EDUCATION (ARTS) Y1S2 (A1)'] }]);
   });
 
-  it('splits an option\'s groups evenly over the combinations taking the subject', () => {
-    // RELI is in all four combinations of B and U1: each of the option's two groups takes half of each.
+  it('divides the combinations taking the subject over the option\'s groups', () => {
+    // RELI is in all four combinations of B and U1: each combination sits in one of the option's two
+    // groups, the biggest first to the group with fewest students, so no class is kept for both (R1).
     expect(groupsOf(plan, 'RELI 103')).toEqual([
-      { label: 'A', lecturer: 'halpastor', note: '', members: ['BED.KISW/RELI Y1S2 (B)=44', 'BED.PE/RELI Y1S2 (B)=44', 'BED.KISW/RELI Y1S2 (U1)=33', 'BED.RELI/COMP Y1S2 (U1)=32'] },
-      // Shares that add up: 65 is 33 and 32.
-      { label: 'B', lecturer: 'idascholar', note: '', members: ['BED.KISW/RELI Y1S2 (B)=44', 'BED.PE/RELI Y1S2 (B)=44', 'BED.KISW/RELI Y1S2 (U1)=32', 'BED.RELI/COMP Y1S2 (U1)=32'] },
+      { label: 'A', lecturer: 'halpastor', note: '', members: ['BED.KISW/RELI Y1S2 (B)', 'BED.KISW/RELI Y1S2 (U1)'] },
+      { label: 'B', lecturer: 'idascholar', note: '', members: ['BED.PE/RELI Y1S2 (B)', 'BED.RELI/COMP Y1S2 (U1)'] },
     ]);
     expect(plan.units.find((u) => u.code === 'RELI 103')!.groups.every((g) => g.shared)).toBe(true);
     // A group named in brackets takes that group only, its combinations taking the subject.
@@ -549,16 +549,52 @@ describe('the same class in two documents', () => {
     expect(groups[1]!.members).toHaveLength(4);
   });
 
-  it('matches a class\'s two groups one for one, so they stay two', () => {
+  it('matches a class\'s two groups one for one, so they stay two, the class in two streams', () => {
+    // One class in groups A and B is two streams of it, one in each group, not one class kept for both.
     expect(groups.slice(2).map((g) => g.members)).toEqual([
-      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2=125'],
-      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2=125'],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2 (1)'],
+      ['BACHELOR OF SCIENCE IN AGRICULTURAL EDUCATION AND EXTENSION Y2S2 (2)'],
     ]);
+    expect(plan.courses.filter((c) => c.programme.startsWith('BACHELOR OF SCIENCE IN AGRICULTURAL')).map((c) => [c.subClass, c.students])).toEqual([['1', 125], ['2', 125]]);
   });
 
   it('keeps a single document\'s groups of one class apart', () => {
     const one = planAllocation(curriculum, [], []);
     expect(groupsOf(one, 'EDFO 112').map((g) => g.label)).toEqual(['F1', 'N', 'A', 'B']);
+  });
+});
+
+describe('a group the teaching department and the students\' department both list', () => {
+  // Mathematics lists group C of MATH 201 for its class, Actuarial Science lists group C for its own,
+  // with the same lecturer; MATH 202's group D has a different lecturer in each (R2 of the
+  // January-April 2027 requirements).
+  const maths = readAllocationBlocks([
+    p('DEPARTMENT OF MATHEMATICS'),
+    row('BACHELOR OF SCIENCE IN MATHEMATICS Y2S2 (30 STUDENTS)'),
+    HEAD,
+    row('MATH 201 Group C', 'Linear Algebra I', '45', '0', '3.0', 'Dr. Okello Ndege (FT)', '0700000051'),
+    row('MATH 202 Group D', 'Calculus III', '45', '0', '3.0', 'Dr. Okello Ndege (FT)', '0700000051'),
+  ]);
+  const actuarial = readAllocationBlocks([
+    p('DEPARTMENT OF ACTUARIAL SCIENCE'),
+    row('BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE Y2S2 (40 STUDENTS)'),
+    HEAD,
+    row('MATH 201 Group C', 'Linear Algebra I', '45', '0', '3.0', 'Dr. Okello Ndege (FT)', '0700000051'),
+    row('MATH 202 Group D', 'Calculus III', '45', '0', '3.0', 'Ms. Wanja Kibet (PT)', '0700000052'),
+  ]);
+  const plan = planAllocation(combineAllocations([{ name: 'maths', doc: maths }, { name: 'actuarial', doc: actuarial }]), [], []);
+
+  it('is one group of both classes when the lecturer is the same', () => {
+    expect(groupsOf(plan, 'MATH 201')).toEqual([
+      { label: 'C', lecturer: 'okellondege', note: '', members: ['BACHELOR OF SCIENCE IN MATHEMATICS Y2S2', 'BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE Y2S2'] },
+    ]);
+  });
+
+  it('stays two groups when the lecturers differ', () => {
+    expect(groupsOf(plan, 'MATH 202').map((g) => [g.label, g.lecturer, g.members])).toEqual([
+      ['D', 'okellondege', ['BACHELOR OF SCIENCE IN MATHEMATICS Y2S2']],
+      ['D-2', 'wanjakibet', ['BACHELOR OF SCIENCE IN ACTUARIAL SCIENCE Y2S2']],
+    ]);
   });
 });
 
