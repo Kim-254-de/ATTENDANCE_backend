@@ -1,8 +1,10 @@
 import type { CourseMode } from './teaching.repository.js';
 import { documentBlocks, type DocumentBlock } from './exam-list.read.js';
+import { isPdf, pdfBlocks } from './pdf.read.js';
+import { AppError, ErrorCode } from '../../common/errors/index.js';
 
 /**
- * Reads a department's course allocation (the Word document each department
+ * Reads a department's course allocation (the Word document, or its PDF, each department
  * sends for a semester, e.g. "JAN-APR 2027 DCOMP ALLOCATION") into its classes
  * and unit rows. What it means for the timetable (courses, groups, merging) is
  * allocation.plan.ts; nothing is decided here about what the system has.
@@ -355,9 +357,9 @@ const DEFAULT_COLUMNS: Columns = { code: 0, title: 1, l: 2, p: 3, cf: 4, lecture
 function columnsOf(cells: string[]): Columns | null {
   const at = (re: RegExp) => cells.findIndex((c) => re.test(c.trim()));
   const code = at(/^(course\s*|unit\s*)?code$/i);
-  const title = at(/title/i);
+  const title = at(/title|^(unit|course)\s*name$/i);
   if (code < 0 || title < 0) return null;
-  const found = { l: at(/^(i\/)?l$/i), p: at(/^p(\/t)?$/i), cf: at(/^cf$/i), lecturer: at(/lecturer/i), phone: at(/phone|contact/i) };
+  const found = { l: at(/^(i\/)?l$/i), p: at(/^p(\/t)?$/i), cf: at(/^c\.?\s?f\.?$/i), lecturer: at(/lecturer/i), phone: at(/phone|contact/i) };
   return {
     code, title,
     l: found.l >= 0 ? found.l : title + 1,
@@ -598,7 +600,13 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
   return doc;
 }
 
+/** A Word allocation (.docx), or its PDF. */
 export async function readAllocation(file: Buffer): Promise<AllocationDocument> {
+  if (isPdf(file)) return readAllocationBlocks(await pdfBlocks(file));
+  // A .docx is a zip; anything else is neither.
+  if (file.subarray(0, 4).toString('latin1') !== 'PK\u0003\u0004') {
+    throw new AppError(422, ErrorCode.VALIDATION_FAILED, 'That is not a Word document (.docx) or a PDF. Save it as one of those and upload it again.');
+  }
   return readAllocationBlocks(await documentBlocks(file));
 }
 
