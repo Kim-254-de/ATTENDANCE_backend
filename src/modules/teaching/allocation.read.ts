@@ -135,17 +135,35 @@ function yearSemester(text: string): { year: number; semester: number; index: nu
   return null;
 }
 
-/** "(80 Students)", "N= 4000", "N=(5)", "C: (30)", "(50 GSS)", "17- STUDENTS"; null for "(XX STUDENTS)" or none. */
+/**
+ * "(80 Students)", "N= 4000", "N=(5)", "C: (30)", "(50 GSS)", "17- STUDENTS", "(23 GSS STUDENTS)",
+ * "200 GSS", "(3) SSP", "2 SSP", "SSP I STUDENT", "Y1S2 10", "Y1S1(5)", "L1B3N=2"; null for "(XX STUDENTS)" or none.
+ */
 export function studentsIn(text: string): number | null {
+  // A count right after a phone ("0719522027 30 Students") would be read as part of the phone,
+  // so the counts that name their students are looked for before the phones are taken out.
+  const named = [
+    /(?<![\d/])(\d{1,4})\s*[-–]?\s*STUDENTS?\b/i,
+    /(?<![\w/.])(\d{1,3})\s*(?:GSS|SSP)\b/i,
+    /\(\s*(\d{1,3})\s*\)\s*(?:GSS|SSP)\b/i,
+  ];
+  for (const re of named) {
+    const m = re.exec(text);
+    if (m && Number(m[1]) > 0) return Number(m[1]);
+  }
+  if (/\b(?:GSS|SSP)\s+(?:I|ONE)\s+STUDENT\b/i.test(text)) return 1;
   const t = text.replace(PHONES, ' ');
   const patterns = [
-    /\bN\s*=\s*\(?\s*(\d{1,4})\b/i,
-    /(?<![\d/])(\d{1,4})\s*[-–]?\s*STUDENTS?\b/i,
+    /(?:\b|(?<=\d))N\s*=\s*\(?\s*(\d{1,4})\b/i,
     /\bC\s*:\s*\(?\s*(\d{1,4})\s*\)?/i,
-    /\(\s*(\d{1,4})\s*(?:GSS|SSP)\s*\)/i,
+    // A number straight after the year and semester: "Y1S2 10", "Y2S1 1 WYCLIFF"; not "Y4S2 4/2".
+    /\bY\d\s*S\d\s+(\d{1,3})(?![\d/])(?=\s|$)/i,
+    // In brackets only for postgraduate classes ("MASTER OF ARTS IN HISTORY Y1S1 (1)"): a degree
+    // class's "Y1S2 (2) 0719522027 30 Students" brackets something else.
+    ...(/\b(?:MASTERS?|PHD|DOCTOR|POST\s*GRADUATE)\b/i.test(t) ? [/\bY\d\s*S\d\s*\(\s*(\d{1,3})\s*\)/i] : []),
   ];
   for (const re of patterns) {
-    const m = re.exec(t);
+    const m = re.exec(t.trim());
     if (m && Number(m[1]) > 0) return Number(m[1]);
   }
   return null;

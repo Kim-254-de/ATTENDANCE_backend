@@ -125,6 +125,26 @@ describe('reading the cells', () => {
     expect(studentsIn('YEAR 3 SEMESTER 1 –Kyalo 0795327617 Students')).toBeNull();
   });
 
+  it('reads the number of students however a heading writes it, even right after a phone', () => {
+    expect(studentsIn('BACHELOR OF ARTS IN GOVERNMENT AND INTERNATIONAL RELATIONS Y1S2 (2) 0719522027 30 Students')).toBe(30);
+    expect(studentsIn('… Y2S2 SEP 2026 INTAKE – (23 GSS STUDENTS) DOREEN 0790391264')).toBe(23);
+    expect(studentsIn('… Y3S2 2024 -SEP INTAKE (3 GSS STUDENT) 0113742647 MUSYIMI')).toBe(3);
+    expect(studentsIn('BACHELOR OF ARTS (GENERAL) Y1S2 200 GSS')).toBe(200);
+    expect(studentsIn('… Y3S1 SEPTEMBER 2023 INTAKE - 2 SSP PETER 0116784175')).toBe(2);
+    expect(studentsIn('MASTER OF SCIENCE IN ANIMAL NUTRITION Y1S1 MAY 2024 INTAKE (3) SSP -')).toBe(3);
+    expect(studentsIn('… PUBLIC POLICY AND ADMINISTRATION Y2S2 Faith SSP I STUDENT')).toBe(1);
+    expect(studentsIn('MASTER OF ARTS IN LITERATURE Y1S2 10')).toBe(10);
+    expect(studentsIn('… AGRICULTURAL EXTENSION MAY 2026 INTAKE Y2S1 1 WYCLIFF 0794908743')).toBe(1);
+    expect(studentsIn('MASTER OF ARTS IN HISTORY Y1S1 (1) 0717073000')).toBe(1);
+    expect(studentsIn('MASTER OF EDUCATION IN EDUCATION TECHNOLOGY Y1S1(5)')).toBe(5);
+    expect(studentsIn('POST GRADUATE DIPLOMA IN TECHNICAL TRAINER EDUCATION L1B3N=2 MAY 2026')).toBe(2);
+    // Not the students: a degree class's bracket, the year and semester, a "4/2", a blank N=.
+    expect(studentsIn('BACHELOR OF ARTS IN GOVERNMENT AND INTERNATIONAL RELATIONS Y1S2 (2) 0719522027')).toBeNull();
+    expect(studentsIn('BACHELOR OF ARTS (GENERAL) Y1S2 GSS/ODEL 0799510801 Geoffrey')).toBeNull();
+    expect(studentsIn('… RELATIONS Y4S2 4/2 Odel')).toBeNull();
+    expect(studentsIn('BACHELOR OF EDUCATION(ARTS): Y4S2 N= INTAKE: SEP 2023 C:')).toBeNull();
+  });
+
   it('gives every unit the same teaching hours, whatever its credit factor', () => {
     expect(weeklyHoursOf([{ lecture: 30, practical: 30, cf: 3 }])).toBe(3);
     expect(weeklyHoursOf([{ lecture: 30, practical: 15, cf: 2 }])).toBe(3);
