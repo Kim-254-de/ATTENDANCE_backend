@@ -535,10 +535,11 @@ export function readAllocationBlocks(blocks: DocumentBlock[]): AllocationDocumen
     }
 
     // "ELECTIVE COURSES B (ANY ONE) Y1S2", "Students to select any two": the class's own electives, kept as its units.
-    // Of the class's common units, a list of its own: each student takes only some of it. A second heading
-    // before the list's first unit ("GROUP II ELECTIVES", then "Students to select any two") says how many.
+    // Of the class's common units, or of an option's ("PHYSICS OPTION" ... "ELECTIVES: CHOOSE ONE"), a list of
+    // its own: each student takes only some of it. A second heading before the list's first unit
+    // ("GROUP II ELECTIVES", then "Students to select any two") says how many.
     if (ELECTIVE_HEADING.test(t) && t.length <= 120) {
-      if (cohort && part === 'common') {
+      if (cohort && (part === 'common' || part === 'option')) {
         const listed = elective !== null && doc.rows.some((r) => r.cohortId === (cohort as DocCohort).id && r.elective?.block === elective!.block);
         if (elective && !listed) elective = { block: elective.block, choose: Math.max(elective.choose, electiveChoice(t)) };
         else elective = { block: ++electiveBlocks, choose: electiveChoice(t) };

@@ -132,7 +132,7 @@ export interface AllocationSaveInput {
       lectureHours: number | null;
       practicalHours: number | null;
       cfHours: number | null;
-      members: Array<{ courseKey: string; students: number | null }>;
+      members: Array<{ courseKey: string; students: number | null; elective?: string | null }>;
     }>;
   }>;
 }
@@ -254,7 +254,7 @@ export async function save(ctx: Ctx, input: AllocationSaveInput): Promise<Alloca
           lectureHours: g.lectureHours,
           practicalHours: g.practicalHours,
           cfHours: g.cfHours,
-          members: g.members.map((m) => ({ courseId: courseIds.get(m.courseKey)!, students: m.students })),
+          members: g.members.map((m) => ({ courseId: courseIds.get(m.courseKey)!, students: m.students, elective: m.elective ?? null })),
         })),
         data,
       );

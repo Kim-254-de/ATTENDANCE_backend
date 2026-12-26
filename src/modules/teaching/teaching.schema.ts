@@ -163,7 +163,7 @@ export const allocationSaveSchema = z
         lectureHours: hoursValue,
         practicalHours: hoursValue,
         cfHours: hoursValue,
-        members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(0).max(5000).nullable() }).strict()).min(1).max(200),
+        members: z.array(z.object({ courseKey: z.string().min(1).max(400), students: z.number().int().min(0).max(5000).nullable(), elective: z.string().min(1).max(200).nullable().optional() }).strict()).min(1).max(200),
       }).passthrough()).min(1).max(200),
     }).passthrough()).min(1).max(5000),
   })

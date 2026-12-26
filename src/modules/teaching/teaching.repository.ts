@@ -33,6 +33,11 @@ export interface MemberRow {
   courseId: string;
   /** This course's share when it is split between groups, else null (the whole course). */
   students: number | null;
+  /**
+   * The "choose one" list of electives the course takes this unit from, as the allocation document
+   * listed it: the course's students each take one of the list, so its units may meet at one time.
+   */
+  elective?: string;
 }
 
 export interface GroupRow {
@@ -173,8 +178,8 @@ export async function loadTerm(termId: string, departmentIds: string[] = [], cli
     [termId],
     client,
   );
-  const members = await query<{ group_id: string; course_id: string; students: number | null }>(
-    `SELECT m.group_id, m.course_id, m.students FROM teaching_group_members m
+  const members = await query<{ group_id: string; course_id: string; students: number | null; elective: string | null }>(
+    `SELECT m.group_id, m.course_id, m.students, m.elective FROM teaching_group_members m
        JOIN teaching_groups g ON g.id = m.group_id
        JOIN teaching_units u ON u.id = g.unit_id
       WHERE u.generator_term_id = $1`,
@@ -194,7 +199,7 @@ export async function loadTerm(termId: string, departmentIds: string[] = [], cli
   const membersByGroup = new Map<string, MemberRow[]>();
   for (const m of members.rows) {
     const list = membersByGroup.get(m.group_id) ?? [];
-    list.push({ courseId: m.course_id, students: m.students });
+    list.push({ courseId: m.course_id, students: m.students, ...(m.elective ? { elective: m.elective } : {}) });
     membersByGroup.set(m.group_id, list);
   }
   const groupsByUnit = new Map<string, GroupRow[]>();
@@ -469,9 +474,9 @@ export async function setMembers(client: PoolClient, groupId: string, members: M
   await client.query(`DELETE FROM teaching_group_members WHERE group_id = $1`, [groupId]);
   if (members.length === 0) return;
   await client.query(
-    `INSERT INTO teaching_group_members (group_id, course_id, students)
-     SELECT $1, m.course_id, m.students FROM unnest($2::uuid[], $3::int[]) AS m(course_id, students)`,
-    [groupId, members.map((m) => m.courseId), members.map((m) => m.students)],
+    `INSERT INTO teaching_group_members (group_id, course_id, students, elective)
+     SELECT $1, m.course_id, m.students, m.elective FROM unnest($2::uuid[], $3::int[], $4::text[]) AS m(course_id, students, elective)`,
+    [groupId, members.map((m) => m.courseId), members.map((m) => m.students), members.map((m) => m.elective ?? null)],
   );
 }
 

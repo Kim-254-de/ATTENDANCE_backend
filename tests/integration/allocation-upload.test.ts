@@ -246,6 +246,21 @@ describe('a department uploads its allocation document', () => {
     expect((await cs.post('/reopen')).status).toBe(200);
   });
 
+  it("keeps a course's \"choose one\" elective list on its place in the group, for the Generator", async () => {
+    const withList = saveBody(review);
+    const unit = withList.units.find((u) => u.code === 'COSC 103')!;
+    unit.groups[0]!.members = unit.groups[0]!.members.map((m) => ({ ...m, elective: 'c1|option|PHYS|1' }));
+    expect((await cs.post('/allocation', withList)).status).toBe(200);
+    const kept = await pool.query<{ label: string; elective: string | null }>(
+      `SELECT g.label, m.elective FROM teaching_group_members m JOIN teaching_groups g ON g.id = m.group_id
+         JOIN teaching_units u ON u.id = g.unit_id WHERE u.code = 'COSC 103' ORDER BY g.label`,
+    );
+    // The upload's first group (C) has the list for both its classes; the other groups have none.
+    expect(kept.rows.map((r) => [r.label, r.elective])).toEqual([
+      ['GR A', null], ['GR B', null], ['GR C', 'c1|option|PHYS|1'], ['GR C', 'c1|option|PHYS|1'],
+    ]);
+  });
+
   it('updates the list in place when uploaded again, removing what the document no longer lists', async () => {
     const again = body<Review>(await cs.post('/allocation/read', { file: await computing(false) })).data;
     expect(again.removes).toEqual(['COSC 102']);

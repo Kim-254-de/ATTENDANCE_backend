@@ -528,6 +528,42 @@ describe('electives as classes of their own', () => {
   });
 });
 
+describe("an option's \"choose one\" electives", () => {
+  // B.Ed Science Y3S2 as Education lists it: Physics' own units, then the electives a Physics student
+  // picks one of, then the Computer option.
+  const doc = readAllocationBlocks([
+    p('COURSE ALLOCATION JAN-APRIL 2027 (REGULAR)'),
+    row('BACHELOR OF EDUCATION (SCIENCE): Y3S2 N=60 INTAKE: SEP 2024'),
+    row('Group F: BIO/PHYS (20)'),
+    row('Group G: MATH/PHYS (40)'),
+    row('PHYSICS OPTION'),
+    HEAD,
+    row('PHYS 326', 'Physics Practical VI', '30', '30', '3', 'Dr. Ann Physicist (FT)', '0700000041'),
+    row('ELECTIVES: CHOOSE ONE'),
+    row('PHYS 372', 'Digital Electronics', '30', '30', '3', 'Dr. Ann Physicist (FT)', '0700000041'),
+    row('PHYS 362', 'Thermal and statistical physics', '45', '0', '3', 'DBSC', ''),
+    row('COMPUTER OPTION'),
+    row('COSC 360', 'Computer Networks Design and Management', '30', '30', '3', 'Mr. Ben Coder (FT)', '0700000042'),
+  ]);
+  const plan = planAllocation(doc, [], []);
+  const listsOf = (code: string) => [...new Set(plan.units.find((u) => u.code === code)!.groups.flatMap((g) => g.members.map((m) => m.elective ?? 'none')))];
+
+  it('marks the list under the option, and ends it at the next option', () => {
+    expect(doc.rows.map((r) => [r.code, r.elective])).toEqual([
+      ['PHYS 326', null], ['PHYS 372', { block: 1, choose: 1 }], ['PHYS 362', { block: 1, choose: 1 }], ['COSC 360', null],
+    ]);
+  });
+
+  it("gives the list's units one list for the classes taking them, so they may meet at one time", () => {
+    const list = listsOf('PHYS 372');
+    expect(list).toHaveLength(1);
+    expect(list[0]).not.toBe('none');
+    expect(listsOf('PHYS 362')).toEqual(list);
+    expect(listsOf('PHYS 326')).toEqual(['none']);
+    expect(listsOf('COSC 360')).toEqual(['none']);
+  });
+});
+
 describe('the same class in two documents', () => {
   // Two Education departments both list Sociology of Education for the science groups, and
   // Agriculture's two groups of one class, one document with lecturers and one without.

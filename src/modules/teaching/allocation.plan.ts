@@ -80,7 +80,15 @@ export interface PlanMember {
   courseKey: string;
   /** Null: the whole course. */
   students: number | null;
+  /**
+   * The "choose one" list of electives this course takes the unit from: its students each take one
+   * unit of the list, so the timetable may teach the list's units at the same time for this course.
+   */
+  elective?: string;
 }
+
+/** The member as it is, with the elective list it was given (if any) carried over to a new course. */
+const withElective = (from: PlanMember | undefined, m: PlanMember): PlanMember => (from?.elective ? { ...m, elective: from.elective } : m);
 
 export interface PlanGroup {
   label: string;
@@ -394,10 +402,11 @@ function divideShared(groups: Candidate[], studentsOf: (key: string) => number |
     give([...pool].sort((a, b) => load.get(a)! - load.get(b)! || groups.indexOf(a) - groups.indexOf(b))[0]!, k);
   }
   const placed = new Map<Candidate, PlanMember[]>(groups.map((g) => [g, []]));
+  const before = new Map(groups.flatMap((g) => g.members.map((m) => [m.courseKey, m] as const)));
   for (const k of order) {
     const gs = groupsOf.get(k)!;
     const share = shares(studentsOf(k), gs.length);
-    gs.forEach((g, i) => placed.get(g)!.push({ courseKey: k, students: gs.length === 1 ? null : share[i]! }));
+    gs.forEach((g, i) => placed.get(g)!.push(withElective(before.get(k), { courseKey: k, students: gs.length === 1 ? null : share[i]! })));
   }
   // An option class kept free (0 students) by every group: its students sit in one of them, so it is
   // kept free for one, the groups taking turns, not for all of them.
@@ -448,9 +457,9 @@ function splitIntoStreams(kept: Candidate[], courses: PlanCourse[], byKey: Map<s
       if (split && split.length > 1 && m.students !== 0) {
         // Stream i to the group at its place among the unit's groups holding the class.
         const at = split.indexOf(g);
-        taken = subs.filter((_, i) => Math.floor((i * split.length) / streams) === at).map((s) => ({ courseKey: s.key, students: null }));
+        taken = subs.filter((_, i) => Math.floor((i * split.length) / streams) === at).map((s) => withElective(m, { courseKey: s.key, students: null }));
       } else {
-        taken = subs.map((s) => ({ courseKey: s.key, students: m.students === 0 ? 0 : m.students === null ? null : Math.max(1, Math.round((m.students * (s.students ?? 1)) / Math.max(1, course.students ?? streams))) }));
+        taken = subs.map((s) => withElective(m, { courseKey: s.key, students: m.students === 0 ? 0 : m.students === null ? null : Math.max(1, Math.round((m.students * (s.students ?? 1)) / Math.max(1, course.students ?? streams))) }));
       }
       g.members = g.members.flatMap((x) => (x === m ? taken : [x]));
     }
@@ -745,6 +754,11 @@ export function planAllocation(read: AllocationDocument, programmes: Programme[]
     } else {
       // The whole class; its option classes are kept free then too, their students counted once (0 here).
       members = [...whole(courseKeysOf.get(c.id)!), ...optionKeys.map((courseKey) => ({ courseKey, students: 0 }))];
+    }
+    // A unit of a "choose one" list: its classes may have the list's units at the same time.
+    if (r.elective && r.elective.choose === 1) {
+      const list = `${c.id}|${r.part}|${r.subject ?? ''}|${r.elective.block}`;
+      members = members.map((m) => (m.students === 0 ? m : { ...m, elective: list }));
     }
     candidates.push({
       unit: unitOf(r), cohortId: c.id, label: r.group ?? '', lecturerKey: r.lecturer?.key ?? null, lecturerNote: r.lecturerNote,

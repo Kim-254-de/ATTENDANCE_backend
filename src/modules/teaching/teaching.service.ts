@@ -750,7 +750,8 @@ export async function deleteUnit(ctx: Ctx, unitId: string): Promise<void> {
 
 export interface GroupInput {
   label?: string;
-  members: Array<{ courseId: string; students?: number | null }>;
+  /** elective: the upload's "choose one" list (null: none); left out, a course keeps the one it has. */
+  members: Array<{ courseId: string; students?: number | null; elective?: string | null }>;
   /** Who names the lecturer ("DECIA"); absent keeps a kept group's. */
   lecturerNote?: string;
   /** Absent: a group kept by label keeps its lecturer. */
@@ -785,6 +786,8 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
   if (new Set(labels).size !== labels.length) throw invalid('Each group needs its own name.');
   if (labels.length > 1 && labels.includes('')) throw invalid('When a unit is split, name every group (A, B, C...).');
   const existing = new Map(unit.groups.map((g) => [g.label, g]));
+  // A course keeps the elective list the allocation gave it for this unit, however its groups change.
+  const electiveOf = new Map(unit.groups.flatMap((g) => g.members.flatMap((m) => (m.elective ? [[m.courseId, m.elective] as const] : []))));
   // Every group is checked before anything is written, so a refused split leaves the unit as it was.
   const values: repo.GroupValues[] = [];
   for (const [i, g] of groups.entries()) {
@@ -801,7 +804,8 @@ export async function setGroupsIn(client: PoolClient, ctx: Ctx, unitId: string, 
       if (students !== null && !(students >= 0 && students <= course.students)) {
         throw invalid(`${name}: ${courseLabel(course)} has ${course.students} students.`);
       }
-      members.push({ courseId: m.courseId, students });
+      const elective = m.elective !== undefined ? m.elective : electiveOf.get(m.courseId);
+      members.push({ courseId: m.courseId, students, ...(elective ? { elective } : {}) });
     }
     if (members.length === 0) throw invalid(`Put at least one course in ${name}.`);
     const kept = existing.get(label);
@@ -1127,7 +1131,7 @@ function submittedUnit(u: UnitRow, courses: Map<string, CourseRow>, lecturers: M
         id: g.id,
         key: classKey(u.code, g.label),
         label: g.label,
-        members: g.members.map((m) => ({ course_id: m.courseId, students: studentsOf(m) })),
+        members: g.members.map((m) => ({ course_id: m.courseId, students: studentsOf(m), elective: m.elective ?? null })),
         students: groupStudents(g, studentsOf),
         lecturer: l ? { staff_number: l.staffNumber, name: displayName(l), employment_type: l.employmentType } : null,
         lecture_hours: g.lectureHours,

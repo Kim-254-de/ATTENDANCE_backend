@@ -297,7 +297,7 @@ describe('a department enters, publishes and the Generator reads it', () => {
     const unit = data.published[0]!.units[0]!;
     expect(unit.course_ids.sort()).toEqual([y1, y2].sort());
     expect(unit.groups.map((g) => [g.key, g.lecturer?.staff_number])).toEqual([['COSC103-GRA', 'STF/0001'], ['COSC103-GRB', 'STF/0002']]);
-    expect(unit.groups[1]!.members).toEqual(expect.arrayContaining([{ course_id: y1, students: 40 }, { course_id: y2, students: 60 }]));
+    expect(unit.groups[1]!.members).toEqual(expect.arrayContaining([{ course_id: y1, students: 40, elective: null }, { course_id: y2, students: 60, elective: null }]));
     expect(data.courses.map((c) => [c.label, c.department_code])).toEqual([['BSC.COMP SCI Y1S1', 'DCOMP'], ['BSC.COMP SCI Y2S1', 'DCOMP']]);
   });
 
